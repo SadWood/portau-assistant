@@ -682,9 +682,10 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null) {
             if (d) {
               fullPass.push({ probs: p, cls: d.c1, score: d.p1, d });
             }
+            const fp = foldBoardFaceMass(p, s);
             let c1 = 0, p1 = -1, p2 = -1;
             for (let c = 0; c < CARD_CLASSES.length; c++) {
-              const v = p[c];
+              const v = fp[c];
               if (v > p1) { p2 = p1; p1 = v; c1 = c; }
               else if (v > p2) { p2 = v; }
             }
