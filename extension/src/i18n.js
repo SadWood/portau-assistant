@@ -34,6 +34,9 @@ const ZH = {
   "sw.voice": "语音播报",
   "sw.voiceTitle": "用本机语音播报新建议。没有当前语言的本机语音时保持静音。",
   "sw.autorecord": "自动记局",
+  "sw.diagnostics": "识别诊断",
+  "status.confirming": "正在识别新局面…",
+  "status.diagnostics": "{fps} 帧/秒 · 识别 {cost} ms · 上次识别 {result} 秒前 · 上次确认 {confirmed} 秒前",
   "lang.title": "切换语言 / Switch language",
 
   // ---- hero card / table ----
@@ -328,6 +331,9 @@ const EN = {
   "sw.voice": "Voice",
   "sw.voiceTitle": "Read new tips aloud using an on-device voice. Silent if your language has no on-device voice.",
   "sw.autorecord": "Auto-record",
+  "sw.diagnostics": "Diagnostics",
+  "status.confirming": "Checking the new position…",
+  "status.diagnostics": "{fps} fps · {cost} ms · Read {result}s ago · Confirmed {confirmed}s ago",
   "lang.title": "切换语言 / Switch language",
 
   // ---- hero card / table ----

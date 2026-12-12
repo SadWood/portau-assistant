@@ -88,6 +88,17 @@ export function matchesAdvice(advice, reading, meta) {
     reading[zone].every((card, i) => card === "?" || card === advice[zone][i]));
 }
 
+// Negative evidence can invalidate a move before the whole position is
+// readable. Never treat "?" alone as proof that a card was played.
+export function shouldRetireAdvice(advice, reading, meta, locks) {
+  const action = advice.topOption.action;
+  const target = reading.board[action.slot];
+  if (action.kind === "play" && target !== "?" && target !== ".") return true;
+  if (action.kind === "reclaim" && target !== "?" && target !== "*") return true;
+  if (meta.settlement || [...locks].some((i) => !advice.lockedSlots.has(i))) return true;
+  return !matchesAdvice(advice, reading, meta);
+}
+
 // Slot order matches the classifier batch, not the visual order of the board.
 function classifierSlots(reading) {
   return [...reading.theirs, ...reading.ours, ...reading.board];

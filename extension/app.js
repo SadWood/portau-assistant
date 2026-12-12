@@ -6,6 +6,7 @@ import { fuseDetailedReadings } from "./src/recognizer.js";
 import {
   MatchStateMachine,
   matchesAdvice,
+  shouldRetireAdvice,
   slotPoints,
   canScoreReading,
   validateConservationIssue,
@@ -53,6 +54,8 @@ let revision = 0;
 let samples = [];
 let resetCache = true;
 let recheck = [];
+let nextRecheck = null;
+let lastConfirmed = null;
 let consecutiveOutOfGame = 0;
 let isPolling = false;
 let isPaused = false;
@@ -64,9 +67,35 @@ let lastConnector = null;
 
 function invalidateSamples() {
   revision++;
+  nextRecheck = null;
   samples = [];
   recheck = [];
   resetCache = true;
+}
+
+// Withdrawing an obsolete tip is not a new match or an accepted reading.
+// Preserve both the last committed position and the samples collected so far.
+function withdrawAdvice() {
+  nextRecheck = performance.now() + 600;
+  latchedAdvice = null;
+  window.speechSynthesis?.cancel();
+  const title = msg("status.confirming");
+  setStatus(title);
+  renderVisualBoard({ bannerBadge: msg("banner.pending.badge"), bannerTitle: title });
+}
+
+function updateDiagnostics() {
+  const line = $("live-diagnostics");
+  if (line.hidden) return;
+  const now = performance.now();
+  const age = (time) => time == null ? "--" : ((now - time) / 1000).toFixed(1);
+  const text = tr("status.diagnostics", {
+    fps: !source || isPaused || source.stalled ? 0 : source.fps,
+    cost: source?.cost == null ? "--" : Math.round(source.cost),
+    result: age(source?.lastResult),
+    confirmed: age(lastConfirmed),
+  });
+  if (line.textContent !== text) line.textContent = text;
 }
 
 function showUnavailable(spec) {
@@ -82,9 +111,20 @@ function showUnavailable(spec) {
 function checkCapture() {
   if (!source || isPaused) return;
   recognizeFrame.checkTimeout();
-  source.check();
-  if (latchedAdvice?.heldUntil && performance.now() >= latchedAdvice.heldUntil) {
-    showUnavailable(msg("status.waitUnknownDefault"));
+  source.check(samples.length > 0 || nextRecheck !== null);
+  updateDiagnostics();
+  if (editingScoreSide !== null || activePickerTarget !== null) return;
+  const now = performance.now();
+  if (latchedAdvice && (now >= (latchedAdvice.heldUntil ?? Infinity) ||
+      (source.lastResult !== null && now - source.lastResult >= 1200))) {
+    withdrawAdvice();
+    resetCache = true;
+  }
+  if (nextRecheck !== null && now >= nextRecheck) {
+    // Frames may be arriving without a confirmed move. Recheck the entire
+    // layout without resetting the votes or confusing a static hand with a stall.
+    resetCache = true;
+    nextRecheck = now + 600;
   }
   pollOnce();
 }
@@ -152,6 +192,7 @@ function onLanguageChanged() {
   closeCardPopover();
   applyAllStatic();
   renderStatus();
+  updateDiagnostics();
   renderVisualBoard(lastBoardArgs ?? {});
   renderRecordsList();
 }
@@ -1157,7 +1198,9 @@ function redrawConnector() {
   const { srcEl, dstEl, color } = lastConnector;
   if (!srcEl.isConnected || !dstEl.isConnected) return;
   const win = srcEl.ownerDocument?.defaultView || activeWindow();
-  win.requestAnimationFrame(() => drawConnector(srcEl, dstEl, color));
+  win.requestAnimationFrame(() => {
+    if (lastConnector?.srcEl === srcEl && !isCompactMode) drawConnector(srcEl, dstEl, color);
+  });
 }
 
 function drawConnector(srcEl, dstEl, color) {
@@ -1389,13 +1432,22 @@ async function pollOnce() {
     if (stamp !== revision || isPaused || editingScoreSide !== null || activePickerTarget !== null) return;
     source.recordCost(start);
     const { det, meta: current } = sample;
+    const guarded = manualOverrideActive && current.inGame &&
+      rawSigOf(det.reading, current, det.visualLockedSlots) === manualGuardRawSig;
+    if (latchedAdvice && !guarded && shouldRetireAdvice(latchedAdvice, det.reading, current, det.visualLockedSlots)) {
+      withdrawAdvice();
+    }
     if (!samples.length && current.inGame) {
-      if (!automaticInvalid && manualOverrideActive && rawSigOf(det.reading, current, det.visualLockedSlots) === manualGuardRawSig) return;
-      if (!automaticInvalid && !manualOverrideActive && acceptedMeta &&
+      if (!automaticInvalid && nextRecheck === null && guarded) {
+        lastConfirmed = source.lastResult;
+        return;
+      }
+      if (!automaticInvalid && nextRecheck === null && !manualOverrideActive && acceptedMeta &&
           acceptedMeta.ourScore === current.ourScore && acceptedMeta.theirScore === current.theirScore &&
           acceptedMeta.turn === current.turn && sameReading(det.reading, acceptedRead) &&
           !addsLocks(det.visualLockedSlots, current)) {
         consecutiveOutOfGame = 0;
+        lastConfirmed = source.lastResult;
         return;
       }
     }
@@ -1458,6 +1510,7 @@ async function pollOnce() {
 
     if (!meta.inGame) {
       if (meta.settlement) {
+        nextRecheck = null;
         consecutiveOutOfGame = 2;
         automaticInvalid = true;
         latchedAdvice = null;
@@ -1532,6 +1585,7 @@ async function pollOnce() {
         return;
       }
       automaticInvalid = true;
+      nextRecheck = null;
       latchedAdvice = null;
       manualOverrideActive = false;
       manualGuardRawSig = null;
@@ -1581,7 +1635,8 @@ async function pollOnce() {
     lastSettlementBanner = null;
 
     if (manualOverrideActive && currentRawSig === manualGuardRawSig) {
-      if (automaticInvalid) commitInteractiveEdit(msg("edit.manual"));
+      if (automaticInvalid || nextRecheck !== null) commitInteractiveEdit(msg("edit.manual"));
+      lastConfirmed = source.lastResult;
       return;
     }
     manualOverrideActive = false;
@@ -1643,6 +1698,7 @@ async function pollOnce() {
 
     if (
       dec === "unchanged" &&
+      nextRecheck === null &&
       !addsLocks(fusedLocks, meta) &&
       !automaticInvalid &&
       acceptedMeta &&
@@ -1669,6 +1725,8 @@ async function pollOnce() {
     }
 
     automaticInvalid = false;
+    nextRecheck = null;
+    lastConfirmed = source.lastResult;
     acceptedRead = reading;
     acceptedMeta = meta;
     lastReading = reading;
@@ -1784,6 +1842,8 @@ function stopCapture() {
   closeCardPopover();
   source?.close();
   source = null;
+  lastConfirmed = null;
+  updateDiagnostics();
   consecutiveOutOfGame = 0;
   lastRawCameraSig = null;
   latchedAdvice = null;
@@ -1959,6 +2019,12 @@ async function init() {
     automaticInvalid = true;
     bindText("btn-toggle", isPaused ? "btn.resume" : "btn.pause");
     setStatus(msg(isPaused ? "status.paused" : "status.resumed"));
+    updateDiagnostics();
+  });
+  $("chk-diagnostics").addEventListener("change", (ev) => {
+    $("live-diagnostics").hidden = !ev.target.checked;
+    updateDiagnostics();
+    syncPipWindowSize();
   });
   $("btn-pip").addEventListener("click", togglePiP);
   $("btn-compact").addEventListener("click", () => setCompactMode(!isCompactMode));

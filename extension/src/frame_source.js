@@ -20,6 +20,13 @@ export class FrameSource {
     this.slow = false;
     this.streak = 0;
     this.nextRead = 0;
+    this.lastResult = null;
+    this.cost = null;
+    this.fps = 0;
+    this.rateStart = this.arrival;
+    this.rateSeq = 0;
+    this.refreshAfter = 0;
+    this.refreshPending = false;
   }
 
   async start() {
@@ -60,7 +67,9 @@ export class FrameSource {
   // Limit expensive readbacks under sustained load. Keep draining the
   // stream so that recovery always starts with the most recent frame.
   recordCost(start) {
-    const elapsed = performance.now() - start;
+    this.lastResult = performance.now();
+    const elapsed = this.lastResult - start;
+    this.cost = elapsed;
     const switchRate = this.slow ? elapsed < FRAME_MS * 0.65 : elapsed > FRAME_MS;
     this.streak = switchRate ? this.streak + 1 : 0;
     if (this.streak >= (this.slow ? 12 : 4)) {
@@ -109,7 +118,30 @@ export class FrameSource {
     this.onStall();
   }
 
-  check() {
+  // Ask the source for a refresh, but count only deliveries through our
+  // normal reader. A grab may be the very same frame the reader receives.
+  async requestRefresh(now) {
+    if (this.refreshPending || now < this.refreshAfter) return;
+    this.refreshPending = true;
+    this.refreshAfter = now + 150;
+    try {
+      if (typeof this.track.requestFrame === "function") {
+        this.track.requestFrame();
+      } else if (typeof ImageCapture === "function") {
+        this.capture ??= new ImageCapture(this.track);
+        const bitmap = await this.capture.grabFrame();
+        bitmap.close();
+      }
+    } catch (error) {
+      if (!this.closed && !this.refreshFailed) console.warn("[Portau] Frame refresh unavailable", error);
+      this.refreshFailed = true;
+      this.refreshAfter = performance.now() + 2000;
+    } finally {
+      this.refreshPending = false;
+    }
+  }
+
+  check(confirming = false) {
     if (this.closed || this.track.muted || this.track.readyState !== "live") return;
     // requestVideoFrameCallback can stop after leaving PiP even though the
     // video is still decoding. Count actual frames, never timer ticks.
@@ -121,7 +153,14 @@ export class FrameSource {
         this.arrived();
       }
     }
-    if (performance.now() - this.arrival >= 4000) {
+    const now = performance.now();
+    if (now - this.rateStart >= 1000) {
+      this.fps = Math.round((this.seq - this.rateSeq) * 1000 / (now - this.rateStart));
+      this.rateStart = now;
+      this.rateSeq = this.seq;
+    }
+    const idle = now - this.arrival;
+    if (idle >= 4000) {
       if (!this.usingVideo) this.fallback();
       else {
         this.stall();
@@ -130,6 +169,8 @@ export class FrameSource {
         this.video.srcObject = null;
         this.bindVideo();
       }
+    } else if (idle >= (confirming ? 150 : 600)) {
+      this.requestRefresh(now);
     }
   }
 

@@ -157,3 +157,65 @@ console.log("[PASS] two-frame confirmation, strict transitions, selective rechec
   source.close();
 }
 console.log("[PASS] frozen video recovery and adaptive readback rate");
+
+// A play followed by a single trade. Either one must retire the tip on
+// the first contradictory observation, even when confirmation needs three.
+{
+  const before = { board: [..."...4...8....K"], ours: ["7", "9", "Q", "Joker"], theirs: ["2", "A", "10", "A"] };
+  const played = { board: [".", ".", ".", "4", ".", "*", ".", "8", ".", "10", ".", ".", "K"],
+    ours: ["7", "9", "Q", "7"], theirs: ["2", "A", "A", "K"] };
+  const traded = { ...played, ours: ["9", "Q", "7", "5"] };
+  const next = { ...meta, ourScore: 9, theirScore: 8 };
+  const playTip = { ...before, ...meta, lockedSlots: new Set(), topOption: { action: {kind: "play", slot: 5, card: 13} } };
+  const tradeTip = { ...played, ...next, lockedSlots: new Set(), topOption: { action: {kind: "tradeOne", index: 0} } };
+  const occupied = { ...before, board: [..."...4.*.8....K"] };
+  const hidden = { ...before, ours: ["7", "9", "Q", "?"] };
+  assert.ok(state.shouldRetireAdvice(playTip, played, next, new Set()));
+  assert.ok(state.shouldRetireAdvice(playTip, occupied, meta, new Set()));
+  assert.ok(!state.shouldRetireAdvice(playTip, hidden, meta, new Set()));
+  assert.ok(state.shouldRetireAdvice(tradeTip, traded, { ...next, ourScore: 8 }, new Set([3])));
+  assert.ok(state.shouldRetireAdvice(tradeTip, played, next, new Set([3])));
+  assert.ok(state.shouldRetireAdvice(tradeTip, played, { ...next, ourScore: 8 }, new Set()));
+  assert.ok(!state.shouldRetireAdvice(tradeTip, played, next, new Set()));
+}
+
+// A grab wakes the live track. Only the reader can supply a vote, including
+// when a real frame arrives before the pending grab resolves.
+{
+  const source = new FrameSource(stream, video, () => {}, () => {});
+  let requests = 0, closed = 0, finish;
+  const original = globalThis.ImageCapture;
+  globalThis.ImageCapture = class {
+    grabFrame() {
+      requests++;
+      return new Promise((resolve) => { finish = () => resolve({ close() { closed++; } }); });
+    }
+  };
+  try {
+    source.arrival -= 200;
+    source.check();
+    assert.equal(requests, 0);
+    source.check(true);
+    assert.equal(requests, 1);
+    source.refreshAfter = 0;
+    source.check(true);
+    assert.equal(requests, 1, "only one refresh may run at once");
+    source.arrived();
+    assert.equal(source.take(), video);
+    finish();
+    await Promise.resolve();
+    assert.equal(source.take(), null, "the grab must not duplicate a reader vote");
+    assert.equal(closed, 1);
+    source.arrival -= 200;
+    source.check(true);
+    source.close();
+    finish();
+    await Promise.resolve();
+    assert.equal(closed, 2);
+    assert.equal(source.take(), null);
+  } finally {
+    if (original) globalThis.ImageCapture = original;
+    else delete globalThis.ImageCapture;
+  }
+}
+console.log("[PASS] obsolete play and trade tips, pending refresh, no duplicate or late votes");
