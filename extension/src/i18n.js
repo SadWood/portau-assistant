@@ -36,9 +36,11 @@ const ZH = {
   "sw.autorecord": "自动记局",
   "sw.diagnostics": "识别诊断",
   "status.confirming": "正在识别新局面…",
+  "status.worker": "独立采集",
+  "status.muted": "共享暂停",
   "status.reader": "直读",
   "status.video": "备用视频",
-  "status.diagnostics": "{channel} · 重连 {retries} · {fps} 帧/秒 · {cost} ms · 上次识别 {result}s 前 · 上次确认 {confirmed}s 前",
+  "status.diagnostics": "{channel} · 切换 {retries} · 源/接收 {incoming}/{fps} 帧/秒 · 最长检查间隔 {gap} ms · {cost} ms · 上次识别 {result}s 前 · 上次确认 {confirmed}s 前",
   "lang.title": "切换语言 / Switch language",
 
   // ---- hero card / table ----
@@ -335,9 +337,11 @@ const EN = {
   "sw.autorecord": "Auto-record",
   "sw.diagnostics": "Diagnostics",
   "status.confirming": "Checking the new position…",
+  "status.worker": "Worker",
+  "status.muted": "Muted",
   "status.reader": "Direct",
   "status.video": "Video",
-  "status.diagnostics": "{channel} · Retries {retries} · {fps} fps · {cost} ms · Read {result}s ago · Confirmed {confirmed}s ago",
+  "status.diagnostics": "{channel} · Switches {retries} · Source/received {incoming}/{fps} fps · Max gap {gap} ms · {cost} ms · Read {result}s ago · Confirmed {confirmed}s ago",
   "lang.title": "切换语言 / Switch language",
 
   // ---- hero card / table ----

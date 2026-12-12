@@ -53,7 +53,9 @@ The assistant targets 20 frames per second and slows recognition under sustained
 
 When a play, trade or score change contradicts a tip, the assistant clears the tip and stops speaking. While confirming a change, it requests a fresh frame after roughly 150 ms without an update. Delivery depends on the browser and the shared window.
 
-Enable **Diagnostics** in the main window to see the active capture method, reconnect count, incoming frame rate, recognition time, and the ages of the latest reading and confirmation in both windows. If the reading age keeps climbing, check that the shared window is updating. If only the confirmation age climbs, the assistant is still trying to confirm the position.
+When supported, a dedicated worker keeps the most recent frame while the window is busy. If stream transfer fails, capture continues in the window.
+
+Enable **Diagnostics** to see the capture method, channel switches, source and received frame rates, longest check interval, recognition time, and time since the latest reading and confirmation. The source rate comes from browser track statistics when available. A rising confirmation age while readings continue means the position is still being checked.
 
 ### Language
 

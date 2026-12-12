@@ -292,3 +292,100 @@ console.log("[PASS] early recovery from a silent reader on a live track");
   assert.equal(closed, 2);
 }
 console.log("[PASS] repeated stalls recover automatically, late reader cannot replace the new one");
+
+// The capture timer can run first after a busy UI thread. A fresh worker
+// frame may already be waiting in the next task on that same thread.
+{
+  const readable = {};
+  const workers = [];
+  globalThis.MediaStreamTrackProcessor = class { readable = readable; };
+  globalThis.Worker = class {
+    constructor() { workers.push(this); }
+    postMessage(data, transfers) {
+      if (data.readable) assert.deepEqual(transfers, [readable]);
+      else this.ack = data;
+    }
+    terminate() { this.stopped = true; }
+  };
+  const track = { readyState: "live", muted: false, stats: { deliveredFrames: 1 } };
+  const source = new FrameSource({getVideoTracks: () => [track]}, {...video}, () => {}, () => {});
+  try {
+    await source.start();
+    const worker = workers[0];
+    assert.ok(worker, "transfer the stream to a worker");
+    const frame = () => ({ close() { this.closed = true; } });
+    const send = (value, age = 0) => worker.onmessage({ data: {
+      frame: value, time: performance.timeOrigin + performance.now() - age,
+    }});
+    source.lastCheck -= 2250;
+    source.arrival -= 2250;
+    track.stats.deliveredFrames += 40;
+    source.check();
+    assert.equal(source.reconnects, 0, "let queued frames run before changing channel");
+    const old = frame();
+    send(old, 2100);
+    assert.ok(old.closed && worker.ack);
+    assert.equal(source.take(), null);
+    const fresh = frame();
+    send(fresh);
+    assert.equal(source.take(), fresh);
+    assert.equal(source.take(), null);
+    track.muted = true;
+    source.arrival -= 1400;
+    let probes = 0;
+    track.requestFrame = () => probes++;
+    source.check();
+    assert.equal(probes, 1);
+    assert.equal(source.reconnects, 0);
+    track.muted = false;
+    source.check();
+    assert.ok(worker.stopped);
+    const late = frame();
+    send(late);
+    assert.ok(late.closed);
+    assert.equal(source.take(), null);
+  } finally {
+    source.close();
+    delete globalThis.Worker;
+    delete globalThis.MediaStreamTrackProcessor;
+  }
+}
+console.log("[PASS] delayed PiP checks, muted track probes and late worker frames");
+
+// A browser may have both APIs but reject transfer of a processor stream.
+{
+  let stopped = false;
+  let cancelled = false;
+  let resolveRead;
+  const reader = {
+    read: () => new Promise(resolve => { resolveRead = resolve; }),
+    async cancel() { cancelled = true; resolveRead({ done: true }); },
+  };
+  globalThis.MediaStreamTrackProcessor = class { readable = { getReader: () => reader }; };
+  globalThis.Worker = class {
+    postMessage() { throw new DOMException("Unsupported transfer", "DataCloneError"); }
+    terminate() { stopped = true; }
+  };
+  const warn = console.warn;
+  const source = new FrameSource(stream, video, () => {}, () => {});
+  try {
+    let failure;
+    console.warn = (_, err) => { failure = err; };
+    const pump = source.start();
+    assert.equal(failure.name, "DataCloneError");
+    assert.ok(stopped && !source.worker);
+    const fresh = {close() {}};
+    resolveRead({ value: fresh });
+    await Promise.resolve();
+    assert.equal(source.take(), fresh);
+    source.close();
+    await pump;
+    assert.ok(cancelled);
+  } finally {
+    console.warn = warn;
+    source.close();
+    delete globalThis.Worker;
+    delete globalThis.MediaStreamTrackProcessor;
+  }
+}
+console.log("[PASS] unsupported transfer continues with the direct reader");

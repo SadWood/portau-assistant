@@ -89,9 +89,11 @@ function updateDiagnostics() {
   const now = performance.now();
   const age = (time) => time == null ? "--" : ((now - time) / 1000).toFixed(1);
   const text = tr("status.diagnostics", {
-    channel: source ? tr(source.usingVideo ? "status.video" : "status.reader") : "--",
+    channel: source ? tr(source.track.muted ? "status.muted" : source.usingVideo ? "status.video" : source.worker ? "status.worker" : "status.reader") : "--",
     retries: source?.reconnects ?? 0,
-    fps: !source || isPaused || source.stalled ? 0 : source.fps,
+    fps: source?.fps ?? 0,
+    incoming: source?.sourceFps ?? "--",
+    gap: Math.round(source?.maxGap ?? 0),
     cost: source?.cost == null ? "--" : Math.round(source.cost),
     result: age(source?.lastResult),
     confirmed: age(lastConfirmed),
@@ -1905,13 +1907,16 @@ async function startCapture() {
     const video = $("capture-video");
     lastReading = null;
     source = new FrameSource(stream, video, pollOnce, () =>
-      showUnavailable(msg(track.muted ? "status.trackMuted" : "status.stalled")));
+      showUnavailable(msg(track.muted ? "status.trackMuted" : "status.stalled")), checkCapture);
     track.addEventListener("mute", () => {
       if (mediaStream !== stream) return;
       source.stall();
     });
     track.addEventListener("unmute", () => {
-      if (mediaStream === stream) source.arrival = performance.now();
+      if (mediaStream !== stream) return;
+      source.resetRefresh();
+      source.arrival = performance.now();
+      source.requestRefresh(source.arrival);
     });
     track.addEventListener("ended", () => {
       if (mediaStream !== stream) return;

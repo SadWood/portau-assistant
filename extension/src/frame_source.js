@@ -4,13 +4,20 @@ const STALL_MS = 1200;
 
 // Keep only the newest frame while recognition runs or the editor is open.
 export class FrameSource {
-  constructor(stream, video, onFrame, onStall) {
+  constructor(stream, video, onFrame, onStall, onIdle = () => this.check()) {
     this.stream = stream;
     this.video = video;
     this.onFrame = onFrame;
     this.onStall = onStall;
+    this.onIdle = onIdle;
+    this.worker = null;
+    this.workerDisabled = false;
     this.track = stream.getVideoTracks()[0];
     this.arrival = performance.now();
+    this.lastCheck = this.arrival;
+    this.maxGap = 0;
+    this.lastDelivery = this.track.stats?.deliveredFrames;
+    this.sourceFps = null;
     this.seq = 0;
     this.consumed = 0;
     this.stalled = false;
@@ -35,7 +42,19 @@ export class FrameSource {
     if (typeof MediaStreamTrackProcessor !== "function") return this.fallback(false);
     let reader = null;
     try {
-      reader = new MediaStreamTrackProcessor({ track: this.track }).readable.getReader();
+      const readable = new MediaStreamTrackProcessor({ track: this.track }).readable;
+      if (!this.workerDisabled && typeof Worker === "function") {
+        try {
+          this.startWorker(readable);
+          return;
+        } catch (error) {
+          this.worker?.terminate();
+          this.worker = null;
+          this.workerDisabled = true;
+          console.warn("[Portau] Stream transfer unavailable", error);
+        }
+      }
+      reader = readable.getReader();
       this.reader = reader;
       while (!this.closed) {
         const { value, done } = await reader.read();
@@ -53,7 +72,39 @@ export class FrameSource {
     if (reader === this.reader) this.fallback();
   }
 
+  startWorker(readable) {
+    const worker = new Worker(new URL("./capture-worker.js", import.meta.url), { type: "module" });
+    this.worker = worker;
+    const retryDirect = () => {
+      if (worker !== this.worker) return;
+      this.workerDisabled = true;
+      this.releaseReader();
+      this.arrival = performance.now();
+      this.resetRefresh();
+      this.start();
+    };
+    worker.onerror = worker.onmessageerror = retryDirect;
+    worker.onmessage = ({ data }) => {
+      const { frame, time } = data;
+      if (worker !== this.worker) return frame?.close();
+      if (data.ended) return retryDirect();
+      if (data.idle) return this.onIdle();
+      worker.postMessage("ack");
+      // Worker and UI have different time origins. Never vote on a frame
+      // that spent a long time in the UI task queue.
+      if (this.track.muted || performance.timeOrigin + performance.now() - time > 400) {
+        frame.close();
+        return;
+      }
+      this.frame?.close();
+      this.frame = frame;
+      this.arrived();
+    };
+    worker.postMessage({ readable }, [readable]);
+  }
+
   arrived() {
+    this.graceUntil = null;
     this.seq++;
     this.deliveryDeadline = null;
     this.arrival = performance.now();
@@ -84,6 +135,8 @@ export class FrameSource {
   }
 
   releaseReader() {
+    this.worker?.terminate();
+    this.worker = null;
     this.reader?.cancel().catch(() => {});
     this.reader = null;
     this.frame?.close();
@@ -127,6 +180,7 @@ export class FrameSource {
   }
 
   resetRefresh() {
+    this.graceUntil = null;
     this.capture = null;
     this.refreshPending = null;
     this.deliveryDeadline = null;
@@ -178,7 +232,30 @@ export class FrameSource {
   }
 
   check(confirming = false) {
-    if (this.closed || this.track.muted || this.track.readyState !== "live") return;
+    if (this.closed || this.track.readyState !== "live") return;
+    const now = performance.now();
+    const gap = now - this.lastCheck;
+    this.lastCheck = now;
+    this.maxGap = Math.max(this.maxGap, gap);
+    if (now - this.rateStart >= 1000) {
+      const scale = 1000 / (now - this.rateStart);
+      const delivered = this.track.stats?.deliveredFrames;
+      if (delivered != null && this.lastDelivery != null) {
+        this.sourceFps = Math.round((delivered - this.lastDelivery) * scale);
+      }
+      this.lastDelivery = delivered;
+      this.fps = Math.round((this.seq - this.rateSeq) * scale);
+      this.rateStart = now;
+      this.rateSeq = this.seq;
+    }
+    if (this.track.muted) {
+      // Both channels use this same track. Probe it without churning readers.
+      if (now - this.arrival >= STALL_MS && now >= this.refreshAfter) {
+        this.requestRefresh(now);
+        this.refreshAfter = now + STALL_MS;
+      }
+      return;
+    }
     // requestVideoFrameCallback can stop after leaving PiP even though the
     // video is still decoding. Count actual frames, never timer ticks.
     if (this.usingVideo && this.video.readyState >= 2) {
@@ -189,15 +266,12 @@ export class FrameSource {
         this.arrived();
       }
     }
-    const now = performance.now();
-    if (now - this.rateStart >= 1000) {
-      this.fps = Math.round((this.seq - this.rateSeq) * 1000 / (now - this.rateStart));
-      this.rateStart = now;
-      this.rateSeq = this.seq;
-    }
     const idle = now - this.arrival;
     if (idle >= STALL_MS || (this.deliveryDeadline !== null && now >= this.deliveryDeadline)) {
-      this.recover();
+      // A delayed interval can beat the first queued frame on resume.
+      // Grant one short grace period, never extend it on repeated late ticks.
+      if (!this.usingVideo && gap >= 500 && this.graceUntil == null) this.graceUntil = now + 150;
+      if (this.graceUntil == null || now >= this.graceUntil) this.recover();
     } else if (idle >= (confirming ? 150 : 600)) {
       this.requestRefresh(now);
     }

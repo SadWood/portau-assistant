@@ -712,7 +712,7 @@ function testExtensionIntegrity() {
     "manifest.json", "_locales/en/messages.json", "_locales/zh_CN/messages.json", manifest.background.service_worker,
     "app.html", "app.css", "app.js",
     "assets/card_model.json", "assets/card_model.bin", "assets/digit_model.json", "assets/digit_model.bin", "assets/ui_model.json", "assets/ui_model.bin",
-    "src/frame_source.js", "src/vision.js", "src/vision-worker.js", "src/geometry.js", "src/cnn.js", "src/cnn_webgl.js", "src/recognizer.js", "src/state_machine.js", "src/search_engine.js", "src/recorder.js", "src/i18n.js",
+    "src/frame_source.js", "src/capture-worker.js", "src/vision.js", "src/vision-worker.js", "src/geometry.js", "src/cnn.js", "src/cnn_webgl.js", "src/recognizer.js", "src/state_machine.js", "src/search_engine.js", "src/recorder.js", "src/i18n.js",
   ].map((f) => path.join("extension", f));
   requiredFiles.push("README.md", "README.zh-CN.md", "LICENSE", ".gitignore", "tests/golden-vectors.json", "tests/verify_all.mjs", "docs/media");
   for (const f of requiredFiles) assert.ok(fs.existsSync(path.join(REPO_ROOT, f)), `Missing file: ${f}`);
