@@ -49,7 +49,24 @@ function evalHand(probs) {
   return { label, confidence: bestVal, margin, probs };
 }
 
-function evalBoard(probs, slot) {
+const FACE_CLASS_INDICES = [10, 11, 12];
+
+// Board slots J/Q/K can only hold their own face card, so mass the model gives to the
+// other two look-alike face cards is evidence for this slot's rank, not against it.
+function foldBoardFaceMass(p, s) {
+  if (!p || !FACE_CLASS_INDICES.includes(s)) return p;
+  const out = Float32Array.from(p);
+  for (const f of FACE_CLASS_INDICES) {
+    if (f !== s) {
+      out[s] += out[f];
+      out[f] = 0;
+    }
+  }
+  return out;
+}
+
+function evalBoard(rawProbs, slot) {
+  const probs = foldBoardFaceMass(rawProbs, slot);
   let bestIdx = 0, bestVal = -1, secondVal = -1;
   for (let i = 0; i < CARD_CLASSES.length; i++) {
     const v = probs[i];
@@ -70,7 +87,7 @@ function evalBoard(probs, slot) {
   } else if (bestIdx === slot && bestVal >= 0.72 && margin >= 0.20) {
     label = RANKS[slot];
   }
-  return { label, confidence: bestVal, margin, probs };
+  return { label, confidence: bestVal, margin, probs: rawProbs };
 }
 
 function classIndexForReadingLabel(label) {
@@ -116,8 +133,9 @@ export function decodeHandSlot(p) {
   return null;
 }
 
-export function decodeBoardSlot(p, s) {
-  if (!p || p.length < 15) return null;
+export function decodeBoardSlot(rawP, s) {
+  if (!rawP || rawP.length < 15) return null;
+  const p = foldBoardFaceMass(rawP, s);
   const legalMass = p[s] + p[JOKER_CLASS_INDEX] + p[EMPTY_CLASS_INDEX];
   let maxIllegal = 0;
   for (let c = 0; c < 13; c++) {

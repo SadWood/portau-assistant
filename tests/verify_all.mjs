@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { PATCH_FLOATS, cardPatchChanged } from "../extension/src/geometry.js";
 import { loadFloat16Model } from "../extension/src/cnn.js";
-import { recognizeCards, recognizeMeta, constrainedDecode21 } from "../extension/src/recognizer.js";
+import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot } from "../extension/src/recognizer.js";
 import {
   MatchStateMachine,
   validateConservation,
@@ -254,6 +254,17 @@ function testGoldenVectors() {
     const got = constrainedDecode21(tc.handProbs, tc.boardProbs);
     assert.deepEqual(got, tc.expectedReading, `${tc.name}: constrainedDecode21 mismatch`);
   }
+
+  // Board K slot (index 12) from a live frame: K 0.65 with Q 0.15 used to stay "?".
+  // Q cannot sit on the K slot, so its look-alike mass must count for K.
+  const liveKSlot = [0.0119, 0.0169, 0.0139, 0.0182, 0.0144, 0.0177, 0.0142, 0.016, 0.0165, 0.0162, 0.0112, 0.1459, 0.6493, 0.0218, 0.0159];
+  assert.equal(decodeBoardSlot(liveKSlot, 12)?.c1, 12, "board K slot with Q look-alike mass should decode as K");
+  // Folding must not turn an empty-leaning face slot into a card.
+  const emptyLeaningKSlot = [0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.0, 0.3, 0.25, 0.02, 0.4];
+  assert.equal(decodeBoardSlot(emptyLeaningKSlot, 12), null, "empty-leaning K slot should stay unknown");
+  // Non-face slots keep the strict rule: a Q-heavy patch on the 5 slot is still rejected.
+  assert.equal(decodeBoardSlot(liveKSlot, 4), null, "face mass must not leak into non-face slots");
+  console.log("[PASS] board face-card slots: look-alike J/Q/K mass counts for the slot's own rank (3/3)");
 
   console.log(
     `[PASS] golden vectors: strategy ${golden.strategyCases.length}/24, stateMachine ${golden.stateMachineCases.length}/9, constrainedDecode ${golden.constrainedDecodeCases.length}/8 (41/41)`
