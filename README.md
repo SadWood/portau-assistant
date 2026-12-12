@@ -66,6 +66,7 @@ The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** 
 
 - Automatic detection of whose turn it is and of the result screen was built with the Chinese game client. In other game languages, card and score reading should still work, but turn and result detection may be less reliable. Click a card or score to correct it.
 - **Pin on top** requires picture-in-picture support. If the button is disabled, use the regular assistant window.
+- If no new frame arrives for 4 seconds, the assistant clears the previous tip and tries to recover. If the warning persists, make sure the game is visible and select its window again.
 - The odds are estimates. A win counts as 1, a draw as ½, and a loss as 0. An estimate of 50% can include a draw or a mix of wins and losses.
 
 ## For developers
@@ -74,7 +75,7 @@ The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** 
 node tests/verify_all.mjs
 ```
 
-This runs offline with Node 22.7 or newer. It checks strategy, the examples in `tests/golden-vectors.json`, match tracking and review export, both languages, and the extension package.
+This runs offline with Node 22.7 or newer. It checks strategy, the examples in `tests/golden-vectors.json`, match tracking and review export, both languages, capture recovery, manual corrections, and the extension package. With FFmpeg installed, run `node tests/vision.mjs` to check the cards, scores, and turns in the two demo screenshots above.
 
 ```
 extension/            the extension you load in the browser

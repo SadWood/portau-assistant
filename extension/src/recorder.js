@@ -129,7 +129,7 @@ export class MatchRecorder {
     const report = {
       schemaVersion: 2,
       lang,
-      appVersion: "1.0.2-ext",
+      appVersion: "1.0.3-ext",
       matchID: this.matchID,
       startedAt: this.startedAt.toISOString(),
       savedAt: now.toISOString(),

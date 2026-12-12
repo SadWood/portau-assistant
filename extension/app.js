@@ -1,9 +1,11 @@
 import { RANKS } from "./src/geometry.js";
-import { loadFloat16Model, runModelCPU } from "./src/cnn.js";
-import { createWebGLCardRunner } from "./src/cnn_webgl.js";
-import { recognizeCards, recognizeMeta, fuseDetailedReadings } from "./src/recognizer.js";
+import { loadFloat16Model } from "./src/cnn.js";
+import { createVision } from "./src/vision.js";
+import { FrameSource } from "./src/frame_source.js";
+import { fuseDetailedReadings } from "./src/recognizer.js";
 import {
   MatchStateMachine,
+  matchesAdvice,
   slotPoints,
   canScoreReading,
   validateConservationIssue,
@@ -41,18 +43,13 @@ const $ = (id) =>
   document.getElementById(id) ||
   (pipWindow && !pipWindow.closed ? pipWindow.document.getElementById(id) : null);
 
-let cardModel = null;
-let digitModel = null;
-let uiModel = null;
+let recognizeFrame = null;
 let mediaStream = null;
-let captureMode = "none";
-let frameReader = null;
-let latestVideoFrame = null;
-let latestFrameSeq = 0;
-let latestFrameArrivedAt = 0;
-let lastProcessedFrameSeq = -1;
+let source = null;
+let revision = 0;
+let samples = [];
+let resetCache = true;
 let consecutiveOutOfGame = 0;
-let trackMuted = false;
 let isPolling = false;
 let isPaused = false;
 let pollTimer = null;
@@ -60,8 +57,31 @@ let pollTimerOwner = null;
 let pipWindow = null;
 let isCompactMode = false;
 let lastConnector = null;
-let lastFrameSig = null;
-let lastFrameChangeAt = 0;
+
+function invalidateSamples() {
+  revision++;
+  samples = [];
+  resetCache = true;
+}
+
+function showUnavailable(spec) {
+  invalidateSamples();
+  automaticInvalid = true;
+  latchedAdvice = null;
+  lastSpokenSig = null;
+  window.speechSynthesis?.cancel();
+  setStatus(spec);
+  renderVisualBoard({ reading: lastReading, bannerTitle: spec });
+}
+
+function checkCapture() {
+  if (!source || isPaused) return;
+  source.check();
+  if (latchedAdvice?.heldUntil && performance.now() >= latchedAdvice.heldUntil) {
+    showUnavailable(msg("status.waitUnknownDefault"));
+  }
+  pollOnce();
+}
 
 function clearPollLoop() {
   if (pollTimer !== null) {
@@ -76,46 +96,11 @@ function startPollLoop() {
   if (!mediaStream) return;
   const owner = activeWindow();
   pollTimerOwner = owner;
-  pollTimer = owner.setInterval(pollOnce, 350);
-}
-
-function sleepActive(ms) {
-  return new Promise((resolve) => {
-    const owner = activeWindow();
-    let settled = false;
-    let ownerTimer = null;
-    let fallbackTimer = null;
-    const done = () => {
-      if (settled) return;
-      settled = true;
-      if (ownerTimer !== null) {
-        try { owner.clearTimeout(ownerTimer); } catch {}
-      }
-      if (fallbackTimer !== null) {
-        window.clearTimeout(fallbackTimer);
-      }
-      if (owner !== window) {
-        try { owner.removeEventListener("pagehide", done); } catch {}
-      }
-      resolve();
-    };
-    if (owner !== window) {
-      owner.addEventListener("pagehide", done, { once: true });
-      fallbackTimer = window.setTimeout(done, ms + 250);
-    }
-    ownerTimer = owner.setTimeout(done, ms);
-  });
+  pollTimer = owner.setInterval(checkCapture, 100);
 }
 
 const stateMachine = new MatchStateMachine();
 const recorder = new MatchRecorder();
-const slotCache = {};
-
-function clearSlotCache() {
-  delete slotCache.patches;
-  delete slotCache.probs;
-  delete slotCache.chosenK;
-}
 
 // ---- language & deferred text ----
 // Anything the player reads is kept as a "spec" (plain string, {key, params} or function) and
@@ -274,9 +259,9 @@ function sameReading(a, b) {
   );
 }
 
-function rawSigOf(reading, meta) {
+function rawSigOf(reading, meta, locks) {
   if (!reading || !meta) return "";
-  return `${reading.board.join(",")}|${reading.ours.join(",")}|${reading.theirs.join(",")}|${meta.inGame ? 1 : 0}:${meta.ourScore ?? "?"}:${meta.theirScore ?? "?"}:${meta.turn}`;
+  return `${reading.board.join(",")}|${reading.ours.join(",")}|${reading.theirs.join(",")}|${meta.inGame ? 1 : 0}:${meta.ourScore ?? "?"}:${meta.theirScore ?? "?"}:${meta.turn}|${[...locks].sort().join(",")}`;
 }
 
 function computeSoftFollowDecision(detailedFrames, rawFrames, fusedReading, previous) {
@@ -287,18 +272,13 @@ function computeSoftFollowDecision(detailedFrames, rawFrames, fusedReading, prev
 }
 
 function canHoldHoverLatch(reading, meta) {
-  if (!latchedAdvice) return false;
-  if (!meta.inGame) return false;
-  if (meta.turn === "theirs") return false;
-  if (meta.ourScore !== null && meta.ourScore !== latchedAdvice.ourScore) return false;
-  if (meta.theirScore !== null && meta.theirScore !== latchedAdvice.theirScore) return false;
-  for (let s = 0; s < 13; s++) {
-    const cell = reading.board[s];
-    if (cell !== "?" && cell !== latchedAdvice.board[s]) {
-      return false;
-    }
-  }
-  return true;
+  if (!latchedAdvice || !matchesAdvice(latchedAdvice, reading, meta)) return false;
+  latchedAdvice.heldUntil ??= performance.now() + 1200;
+  return performance.now() < latchedAdvice.heldUntil;
+}
+
+function addsLocks(locks, meta) {
+  return meta.turn === "ours" && [...locks].some((slot) => !stateMachine.lockedSlots.has(slot));
 }
 
 function maybeSpeakPrompt(voicePrompt, sig, force = false) {
@@ -615,7 +595,8 @@ function commitInteractiveEdit(editSummary, nextLocked = null) {
 
   const { ourScore, theirScore } = getActiveScores();
   const locked = nextLocked ?? getActiveLockedSet();
-  stateMachine.setManualLockedSlots(locked);
+  invalidateSamples();
+  automaticInvalid = false;
   syncManualPickers(reading, { ourScore, theirScore }, locked, false);
 
   if (!canScoreReading(reading)) {
@@ -665,6 +646,10 @@ function commitInteractiveEdit(editSummary, nextLocked = null) {
     return;
   }
 
+  const meta = { inGame: true, ourScore, theirScore, turn: "ours" };
+  stateMachine.correct(reading, meta, locked);
+  acceptedRead = reading;
+  acceptedMeta = meta;
   if (ourScore === null || theirScore === null) {
     latchedAdvice = null;
     setStatus(msg("status.editNeedScores", { edit: editSummary }));
@@ -680,8 +665,6 @@ function commitInteractiveEdit(editSummary, nextLocked = null) {
     return;
   }
 
-  stateMachine.step(reading, { inGame: true, ourScore, theirScore, turn: "ours" }, [], locked);
-  acceptedRead = reading;
   evaluateAndRender({
     reading,
     ours: ourScore,
@@ -1359,41 +1342,6 @@ const capCanvas = typeof OffscreenCanvas !== "undefined"
   : document.createElement("canvas");
 const capCtx = capCanvas.getContext("2d", { willReadFrequently: true });
 
-function computeFrameSig(rgba, w, h) {
-  const sig = new Int32Array(64);
-  let k = 0;
-  for (let gy = 0; gy < 8; gy++) {
-    const y = Math.min(h - 1, Math.floor(((gy + 1) / 9) * h));
-    for (let gx = 0; gx < 8; gx++) {
-      const x = Math.min(w - 1, Math.floor(((gx + 1) / 9) * w));
-      const off = (y * w + x) * 4;
-      sig[k++] = (rgba[off] << 16) | (rgba[off + 1] << 8) | rgba[off + 2];
-    }
-  }
-  return sig;
-}
-
-function frameSigChanged(a, b) {
-  if (!a || !b || a.length !== b.length) return true;
-  let changed = 0;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] === b[i]) continue;
-    const d =
-      Math.abs(((a[i] >> 16) & 0xff) - ((b[i] >> 16) & 0xff)) +
-      Math.abs(((a[i] >> 8) & 0xff) - ((b[i] >> 8) & 0xff)) +
-      Math.abs((a[i] & 0xff) - (b[i] & 0xff));
-    if (d > 12 && ++changed >= 2) return true;
-  }
-  return false;
-}
-
-function closeLatestVideoFrame() {
-  if (latestVideoFrame) {
-    try { latestVideoFrame.close(); } catch {}
-    latestVideoFrame = null;
-  }
-}
-
 function drawSourceRGBA(source, srcW, srcH) {
   if (!srcW || !srcH) return null;
   const scale = Math.min(1, 2048 / srcW);
@@ -1405,76 +1353,6 @@ function drawSourceRGBA(source, srcW, srcH) {
   }
   capCtx.drawImage(source, 0, 0, w, h);
   return { rgba: capCtx.getImageData(0, 0, w, h).data, w, h };
-}
-
-function startMstpPump(stream, track) {
-  const processor = new MediaStreamTrackProcessor({ track });
-  const reader = processor.readable.getReader();
-  frameReader = reader;
-  (async () => {
-    try {
-      while (mediaStream === stream) {
-        const { value: vf, done } = await reader.read();
-        if (done || mediaStream !== stream) {
-          if (vf) {
-            try { vf.close(); } catch {}
-          }
-          break;
-        }
-        if (!vf) continue;
-        closeLatestVideoFrame();
-        latestVideoFrame = vf;
-        latestFrameSeq++;
-        latestFrameArrivedAt = Date.now();
-        if (latestFrameSeq === 1) {
-          pollOnce();
-        }
-      }
-    } catch {
-      if (mediaStream === stream && latestFrameSeq === 0 && captureMode === "mstp") {
-        captureMode = "video";
-        const video = $("capture-video");
-        if (video) {
-          video.srcObject = stream;
-          video.play().catch(() => {});
-        }
-      }
-    } finally {
-      if (frameReader === reader) frameReader = null;
-    }
-  })();
-}
-
-function grabVideoRGBA() {
-  const track = mediaStream?.getVideoTracks?.()[0];
-  if (!track || track.readyState !== "live") return null;
-  if (trackMuted || Boolean(track.muted)) {
-    return { rgba: null, w: 0, h: 0, trackMuted: true, source: "muted", frameSeq: -1 };
-  }
-
-  let frame = null;
-  let frameSeq = -1;
-  if (captureMode === "mstp") {
-    if (!latestVideoFrame) return null;
-    const srcW = latestVideoFrame.displayWidth || latestVideoFrame.codedWidth;
-    const srcH = latestVideoFrame.displayHeight || latestVideoFrame.codedHeight;
-    frame = drawSourceRGBA(latestVideoFrame, srcW, srcH);
-    frameSeq = latestFrameSeq;
-  } else if (captureMode === "video") {
-    const video = $("capture-video");
-    if (!video) return null;
-    if (video.paused) video.play().catch(() => {});
-    if (!video.videoWidth || !video.videoHeight) return null;
-    frame = drawSourceRGBA(video, video.videoWidth, video.videoHeight);
-  }
-  if (!frame) return null;
-
-  const sig = computeFrameSig(frame.rgba, frame.w, frame.h);
-  if (frameSigChanged(sig, lastFrameSig)) {
-    lastFrameSig = sig;
-    lastFrameChangeAt = Date.now();
-  }
-  return { ...frame, trackMuted: false, source: captureMode, frameSeq };
 }
 
 function settlementTitle(outcome, opponentName, ourScore, theirScore) {
@@ -1489,93 +1367,41 @@ function settlementTitle(outcome, opponentName, ourScore, theirScore) {
 async function pollOnce() {
   if (!mediaStream || isPaused || isPolling) return;
   if (editingScoreSide !== null || activePickerTarget !== null) return;
-  if (
-    !automaticInvalid &&
-    acceptedRead &&
-    acceptedMeta &&
-    captureMode === "mstp" &&
-    latestFrameSeq > 0 &&
-    latestFrameSeq === lastProcessedFrameSeq
-  ) {
-    return;
-  }
+  const input = source?.take();
+  if (!input) return;
   isPolling = true;
-  const streamRef = mediaStream;
+  const stamp = revision;
   try {
-    const detailedFrames = [];
-    const frames = [];
-    const metas = [];
-    const visLocks = [];
-    let lastPatches = [];
-    let latestConf = 0;
-    let lastSampleSeq = -1;
-    let droppedTail = false;
-    const maxSamples = 4;
-
-    for (let i = 0; i < maxSamples && detailedFrames.length < 3; i++) {
-      if (i > 0) await sleepActive(120);
-      if (mediaStream !== streamRef || isPaused) return;
-      const frame = grabVideoRGBA();
-      if (!frame) return;
-      if (frame.trackMuted) {
-        automaticInvalid = true;
-        clearSlotCache();
-        setStatus(msg("status.trackMuted"));
+    const frame = drawSourceRGBA(input, input.displayWidth || input.videoWidth, input.displayHeight || input.videoHeight);
+    if (!frame) return;
+    const task = recognizeFrame({ ...frame, reset: resetCache });
+    resetCache = false;
+    const sample = await task;
+    if (stamp !== revision || isPaused || editingScoreSide !== null || activePickerTarget !== null) return;
+    const { det, meta: current } = sample;
+    if (!samples.length && current.inGame) {
+      if (!automaticInvalid && manualOverrideActive && rawSigOf(det.reading, current, det.visualLockedSlots) === manualGuardRawSig) return;
+      if (!automaticInvalid && !manualOverrideActive && acceptedMeta &&
+          acceptedMeta.ourScore === current.ourScore && acceptedMeta.theirScore === current.theirScore &&
+          acceptedMeta.turn === current.turn && sameReading(det.reading, acceptedRead) &&
+          !addsLocks(det.visualLockedSlots, current)) {
+        consecutiveOutOfGame = 0;
         return;
-      }
-      lastSampleSeq = frame.frameSeq;
-      const det = recognizeCards(frame.rgba, frame.w, frame.h, cardModel, slotCache);
-      const meta = recognizeMeta(frame.rgba, frame.w, frame.h, det.reading, digitModel, det.viewport, uiModel);
-      detailedFrames.push(det);
-      frames.push(det.reading);
-      metas.push(meta);
-      visLocks.push(det.visualLockedSlots);
-      lastPatches = det.ourPatches;
-      latestConf = det.minAcceptedConfidence;
-
-      if (!meta.inGame && !meta.settlement && detailedFrames.length === 1) break;
-      if (!meta.inGame && meta.settlement && detailedFrames.length >= 2) break;
-
-      if (
-        detailedFrames.length === 1 &&
-        !droppedTail &&
-        manualOverrideActive &&
-        meta.inGame &&
-        rawSigOf(det.reading, meta) === manualGuardRawSig
-      ) {
-        lastProcessedFrameSeq = lastSampleSeq;
-        return;
-      }
-
-      if (
-        detailedFrames.length === 1 &&
-        !droppedTail &&
-        !automaticInvalid &&
-        !manualOverrideActive &&
-        acceptedRead &&
-        acceptedMeta &&
-        acceptedMeta.inGame === meta.inGame &&
-        acceptedMeta.ourScore === meta.ourScore &&
-        acceptedMeta.theirScore === meta.theirScore &&
-        acceptedMeta.turn === meta.turn &&
-        sameReading(det.reading, acceptedRead)
-      ) {
-        lastProcessedFrameSeq = lastSampleSeq;
-        return;
-      }
-      if (hasKnownConflict(frames)) {
-        if (!droppedTail && detailedFrames.length === 2) {
-          droppedTail = true;
-          detailedFrames.shift();
-          frames.shift();
-          metas.shift();
-          visLocks.shift();
-          clearSlotCache();
-        } else {
-          break;
-        }
       }
     }
+
+    samples.push(sample);
+    if (current.inGame && samples.length < 3) return;
+    if (current.settlement && samples.length < 2) return;
+    const detailedFrames = samples.map((s) => s.det);
+    const frames = detailedFrames.map((d) => d.reading);
+    const metas = samples.map((s) => s.meta);
+    const visLocks = detailedFrames.map((d) => d.visualLockedSlots);
+    const lastPatches = det.ourPatches;
+    const latestConf = det.minAcceptedConfidence;
+    // Keep the latest two observations across a transition, so the next
+    // stable frame can confirm a move without waiting for another full batch.
+    samples = hasKnownConflict(frames) && current.inGame ? samples.slice(-2) : [];
 
     let reading = fuseDetailedReadings(detailedFrames);
     const meta = fuseMetaReadings(metas);
@@ -1606,7 +1432,7 @@ async function pollOnce() {
         meta
       );
     }
-    const currentRawSig = rawSigOf(reading, meta);
+    const currentRawSig = rawSigOf(reading, meta, fusedLocks);
     lastRawCameraSig = currentRawSig;
 
     if (!meta.inGame) {
@@ -1634,12 +1460,13 @@ async function pollOnce() {
             try {
               savedInfo = await persistMatchReport("auto_settlement", null, settlementInfo);
             } catch {}
+            if (stamp !== revision) return;
           }
           stateMachine.resetMatch();
           recorder.startNewMatch();
           acceptedRead = null;
           acceptedMeta = null;
-          clearSlotCache();
+          resetCache = true;
 
           const dirNote = savedInfo?.syncedDirName ? msg("banner.settle.dirNote", { dir: savedInfo.syncedDirName }) : "";
           const detail = savedInfo
@@ -1669,18 +1496,12 @@ async function pollOnce() {
       }
 
       const boardKnownCount = reading.board.filter((c) => c !== "?").length;
-      const boardStillMatchesLatch =
-        latchedAdvice !== null &&
-        boardKnownCount >= 10 &&
-        meta.turn !== "theirs" &&
-        (meta.ourScore !== null || meta.theirScore !== null) &&
-        (meta.ourScore === null || meta.ourScore === latchedAdvice.ourScore) &&
-        (meta.theirScore === null || meta.theirScore === latchedAdvice.theirScore) &&
-        reading.board.every((cell, s) => cell === "?" || cell === latchedAdvice.board[s]);
+      const boardStillMatchesLatch = boardKnownCount >= 10 &&
+        (meta.ourScore !== null || meta.theirScore !== null) && canHoldHoverLatch(reading, meta);
       if (boardStillMatchesLatch) {
         consecutiveOutOfGame = 0;
         automaticInvalid = true;
-        clearSlotCache();
+        resetCache = true;
         setStatus(msg("status.latched"));
         return;
       }
@@ -1698,6 +1519,7 @@ async function pollOnce() {
       const wasNearEnd = (stateMachine.lastCommitted?.reading.board.filter((c) => c !== ".").length ?? 0) >= 11;
       if ($("chk-autorecord")?.checked && recorder.canAutoSaveCompleteMatch(4) && wasNearEnd) {
         await persistMatchReport("auto_settlement").catch(() => {});
+        if (stamp !== revision) return;
         setStatus(msg("status.matchOverSaved"));
       } else if (lastSettlementBanner) {
         setStatus(lastSettlementBanner.detail);
@@ -1709,7 +1531,7 @@ async function pollOnce() {
         recorder.startNewMatch();
         acceptedRead = null;
         acceptedMeta = null;
-        clearSlotCache();
+        resetCache = true;
       }
       if (lastSettlementBanner) {
         renderVisualBoard({
@@ -1737,11 +1559,17 @@ async function pollOnce() {
     lastHandledSettlementSig = null;
     lastSettlementBanner = null;
 
+    if (manualOverrideActive && currentRawSig === manualGuardRawSig) {
+      if (automaticInvalid) commitInteractiveEdit(msg("edit.manual"));
+      return;
+    }
+    manualOverrideActive = false;
+    manualGuardRawSig = null;
     const dec = computeSoftFollowDecision(detailedFrames, frames, reading, acceptedRead);
     if (dec === "wait") {
       automaticInvalid = true;
-      clearSlotCache();
-      if (canHoldHoverLatch(reading, meta)) {
+      resetCache = true;
+      if (!addsLocks(fusedLocks, meta) && frames.every((r, i) => canHoldHoverLatch(r, metas[i]))) {
         setStatus(msg("status.latched"));
         return;
       }
@@ -1751,12 +1579,9 @@ async function pollOnce() {
       const waitInfo = hasKnownConflict(frames)
         ? describeWaitSlots(frames)
         : (fusedWait.summary ? fusedWait : describeWaitSlots(frames));
-      const now = Date.now();
-      const frozen = now - lastFrameChangeAt >= 4000 && (captureMode !== "mstp" || now - latestFrameArrivedAt >= 4000);
       // Slot names depend on the language, so keep the frames and rebuild the summary at render time.
       const waitFrames = hasKnownConflict(frames) ? frames : (fusedWait.summary ? [reading] : frames);
       const waitSummary = (lang) => describeWaitSlots(waitFrames, lang).summary;
-      const freezeHint = (lang) => (frozen ? tr("status.freezeHint", {}, lang) : "");
       if (hasKnownConflict(frames)) {
         recorder.recordAnomaly(
           "conflict",
@@ -1767,14 +1592,14 @@ async function pollOnce() {
           })
         );
         setStatus((lang) =>
-          tr("status.waitConflict", { what: waitSummary(lang) || tr("status.waitConflictDefault", {}, lang), hint: freezeHint(lang) }, lang)
+          tr("status.waitConflict", { what: waitSummary(lang) || tr("status.waitConflictDefault", {}, lang) }, lang)
         );
       } else {
         setStatus((lang) =>
-          tr("status.waitUnknown", { what: waitSummary(lang) || tr("status.waitUnknownDefault", {}, lang), hint: freezeHint(lang) }, lang)
+          tr("status.waitUnknown", { what: waitSummary(lang) || tr("status.waitUnknownDefault", {}, lang) }, lang)
         );
       }
-      if (meta.inGame && detailedFrames.length >= 3 && !hasKnownConflict(frames) && !manualOverrideActive) {
+      if (detailedFrames.length >= 3) {
         const activeLocks = getActiveLockedSet();
         lastReading = reading;
         syncManualPickers(reading, meta, activeLocks, false);
@@ -1793,17 +1618,9 @@ async function pollOnce() {
       return;
     }
 
-    if (manualOverrideActive) {
-      if (currentRawSig === manualGuardRawSig) {
-        lastProcessedFrameSeq = lastSampleSeq;
-        return;
-      }
-      manualOverrideActive = false;
-      manualGuardRawSig = null;
-    }
-
     if (
       dec === "unchanged" &&
+      !addsLocks(fusedLocks, meta) &&
       !automaticInvalid &&
       acceptedMeta &&
       acceptedMeta.inGame === meta.inGame &&
@@ -1811,25 +1628,20 @@ async function pollOnce() {
       acceptedMeta.theirScore === meta.theirScore &&
       acceptedMeta.turn === meta.turn
     ) {
-      lastProcessedFrameSeq = lastSampleSeq;
       return;
     }
 
     const consIssue = validateConservationIssue(reading);
     if (consIssue) {
-      automaticInvalid = true;
-      latchedAdvice = null;
       recorder.recordAnomaly("conservation", resolve(consIssue, "zh-CN"), new Date(), consIssue);
-      setStatus(msg("status.consFailed", { err: consIssue }));
+      showUnavailable(msg("status.consFailed", { err: consIssue }));
       return;
     }
 
     const outcome = stateMachine.step(reading, meta, lastPatches, fusedLocks);
     if (outcome.kind === "ignored") {
-      automaticInvalid = true;
-      latchedAdvice = null;
       recorder.recordAnomaly("transition", outcome.reason, new Date(), outcome.reasonSpec);
-      setStatus(msg("status.transBlocked", { reason: outcome.reasonSpec }));
+      showUnavailable(msg("status.transBlocked", { reason: outcome.reasonSpec }));
       return;
     }
 
@@ -1837,12 +1649,11 @@ async function pollOnce() {
     acceptedRead = reading;
     acceptedMeta = meta;
     lastReading = reading;
-    lastProcessedFrameSeq = lastSampleSeq;
     if (outcome.isNewMatch) {
       latchedAdvice = null;
       lastSpokenSig = null;
       recorder.startNewMatch();
-      clearSlotCache();
+      resetCache = true;
     }
 
     const stepIdx = recorder.recordStep({
@@ -1861,6 +1672,7 @@ async function pollOnce() {
       lastSpokenSig = null;
       if ($("chk-autorecord")?.checked && recorder.canAutoSaveCompleteMatch(3) && meta.ourScore !== null && meta.theirScore !== null) {
         const saved = await persistMatchReport("auto_board_full");
+        if (stamp !== revision) return;
         setStatus(msg("status.boardFullSaved", { ours: meta.ourScore, theirs: meta.theirScore, stem: saved.stem }));
       }
       const outKey = (meta.ourScore ?? 0) > (meta.theirScore ?? 0) ? "win" : (meta.ourScore ?? 0) === (meta.theirScore ?? 0) ? "tie" : "loss";
@@ -1934,28 +1746,23 @@ async function pollOnce() {
       });
     }
   } catch (err) {
+    if (stamp !== revision) return;
     console.error("[Portau] pollOnce error:", err);
-    setStatus(msg("status.error", { err: err?.message ?? String(err) }));
+    showUnavailable(msg("status.error", { err: err?.message ?? String(err) }));
   } finally {
     isPolling = false;
+    if (source && source.seq !== source.consumed) pollOnce();
   }
 }
 
 function stopCapture() {
   clearPollLoop();
-  clearSlotCache();
+  invalidateSamples();
   closeCardPopover();
-  if (frameReader) {
-    frameReader.cancel().catch(() => {});
-    frameReader = null;
-  }
-  closeLatestVideoFrame();
-  captureMode = "none";
-  latestFrameSeq = 0;
-  lastProcessedFrameSeq = -1;
+  source?.close();
+  source = null;
   consecutiveOutOfGame = 0;
-  trackMuted = false;
-  lastFrameSig = null;
+  lastRawCameraSig = null;
   latchedAdvice = null;
   manualOverrideActive = false;
   manualGuardRawSig = null;
@@ -1974,7 +1781,7 @@ function stopCapture() {
 
 async function startCapture() {
   try {
-    if (!cardModel || !digitModel || !uiModel) {
+    if (!recognizeFrame) {
       setStatus(msg("status.loading"));
       return;
     }
@@ -1987,7 +1794,7 @@ async function startCapture() {
     isPaused = false;
     stateMachine.resetMatch();
     recorder.startNewMatch();
-    clearSlotCache();
+    resetCache = true;
     acceptedRead = null;
     acceptedMeta = null;
     latchedAdvice = null;
@@ -1995,53 +1802,30 @@ async function startCapture() {
     lastSettlementBanner = null;
 
     const track = stream.getVideoTracks()[0];
-    trackMuted = Boolean(track?.muted);
-    lastFrameSig = null;
-    lastFrameChangeAt = Date.now();
-    latestFrameSeq = 0;
-    latestFrameArrivedAt = Date.now();
-    lastProcessedFrameSeq = -1;
-    consecutiveOutOfGame = 0;
-
-    if (track) {
-      track.addEventListener("mute", () => {
-        if (mediaStream !== stream) return;
-        trackMuted = true;
-        setStatus(msg("status.trackMuted"));
-      });
-      track.addEventListener("unmute", () => {
-        if (mediaStream !== stream) return;
-        trackMuted = false;
-        lastFrameChangeAt = Date.now();
-        latestFrameArrivedAt = Date.now();
-        pollOnce();
-      });
-      track.addEventListener("ended", () => {
-        if (mediaStream !== stream) return;
-        stopCapture();
-        setStatus(msg("status.ended"));
-      });
-    }
-
     const video = $("capture-video");
-    if (track && typeof MediaStreamTrackProcessor === "function") {
-      captureMode = "mstp";
-      if (video) video.srcObject = null;
-      startMstpPump(stream, track);
-    } else {
-      captureMode = "video";
-      if (video) {
-        video.srcObject = stream;
-        await video.play();
-      }
-    }
+    lastReading = null;
+    source = new FrameSource(stream, video, pollOnce, () =>
+      showUnavailable(msg(track.muted ? "status.trackMuted" : "status.stalled")));
+    track.addEventListener("mute", () => {
+      if (mediaStream !== stream) return;
+      source.stall();
+    });
+    track.addEventListener("unmute", () => {
+      if (mediaStream === stream) source.arrival = performance.now();
+    });
+    track.addEventListener("ended", () => {
+      if (mediaStream !== stream) return;
+      stopCapture();
+      showUnavailable(msg("status.ended"));
+    });
 
     $("btn-toggle").disabled = false;
     bindText("btn-toggle", "btn.pause");
     bindText("btn-share", "btn.shareSwitch");
-    setStatus(msg("status.connected"));
+    showUnavailable(msg("status.connected"));
     startPollLoop();
-    pollOnce();
+    source.start();
+    if (track.muted) source.stall();
   } catch (err) {
     setStatus(msg("status.captureFail", { err: err.message }));
   }
@@ -2069,13 +1853,8 @@ async function togglePiP() {
     const anchor = $("manual-drawer");
     const video = $("capture-video");
     pip.document.body.appendChild(stage);
-    if (video) {
-      pip.document.body.appendChild(video);
-      if (captureMode === "video" && mediaStream) {
-        if (video.srcObject !== mediaStream) video.srcObject = mediaStream;
-        video.play().catch(() => {});
-      }
-    }
+    pip.document.body.appendChild(video);
+    source?.bindVideo();
     readPipChrome(pip);
     bindText("btn-pip", "btn.pipRestore");
     applyAllStatic();
@@ -2086,13 +1865,8 @@ async function togglePiP() {
     pip.addEventListener("pagehide", () => {
       closeCardPopover();
       document.querySelector(".shell").insertBefore(stage, anchor);
-      if (video) {
-        document.body.appendChild(video);
-        if (captureMode === "video" && mediaStream) {
-          if (video.srcObject !== mediaStream) video.srcObject = mediaStream;
-          video.play().catch(() => {});
-        }
-      }
+      document.body.appendChild(video);
+      source?.bindVideo();
       pipWindow = null;
       bindText("btn-pip", "btn.pip");
       startPollLoop();
@@ -2140,10 +1914,11 @@ async function init() {
       uiRes.json(),
       uiBinRes.arrayBuffer(),
     ]);
-    cardModel = loadFloat16Model(cardManifest, cardBin);
-    cardModel._gpuRunner = createWebGLCardRunner(cardModel, runModelCPU);
-    digitModel = loadFloat16Model(digitManifest, digitBin);
-    uiModel = loadFloat16Model(uiManifest, uiBin);
+    recognizeFrame = createVision({
+      cards: loadFloat16Model(cardManifest, cardBin),
+      digits: loadFloat16Model(digitManifest, digitBin),
+      ui: loadFloat16Model(uiManifest, uiBin),
+    });
     setStatus(msg("status.ready"));
   } catch (err) {
     console.warn("[Portau] Card reading could not start:", err);
@@ -2153,6 +1928,8 @@ async function init() {
   $("btn-share").addEventListener("click", startCapture);
   $("btn-toggle").addEventListener("click", () => {
     isPaused = !isPaused;
+    invalidateSamples();
+    automaticInvalid = true;
     bindText("btn-toggle", isPaused ? "btn.resume" : "btn.pause");
     setStatus(msg(isPaused ? "status.paused" : "status.resumed"));
   });
@@ -2244,12 +2021,7 @@ async function init() {
       setStatus(msg("status.consFailed", { err: consIssue }));
       return;
     }
-    manualOverrideActive = true;
-    manualGuardRawSig = lastRawCameraSig;
-    stateMachine.setManualLockedSlots(locked);
-    stateMachine.step(lastReading, { inGame: true, ourScore: o, theirScore: th, turn: "ours" }, [], locked);
-    acceptedRead = lastReading;
-    evaluateAndRender({ reading: lastReading, ours: o, theirs: th, locked, statusPrefix: msg("edit.manualCalc") });
+    commitInteractiveEdit(msg("edit.manualCalc"), locked);
   });
 
   $("btn-clear-records").addEventListener("click", async () => {

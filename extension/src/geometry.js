@@ -126,6 +126,28 @@ export function detectViewport(rgba, w, h) {
   if (cw > (ch * 16) / 9 + 2) {
     vw = (ch * 16) / 9;
     vx += (cw - vw) * 0.5;
+    // Window capture can lose the bottom edge. Only use the full width if
+    // both edges of the opponent's cards align better than the centered fit.
+    const fullHeight = cw * 9 / 16;
+    if (fullHeight <= ch * 1.06) {
+      const edgeHits = (left, width, height) => {
+        const light = (x, y) => {
+          const i = (Math.floor(minY + y * height / 1152) * w + Math.floor(left + x * width / 2048)) * 4;
+          return rgba[i] + rgba[i + 1] + rgba[i + 2];
+        };
+        let hits = 0;
+        for (const [l, t, r, , , b] of THEIR_HAND_QUADS) {
+          const x = (l + r) / 2;
+          if (light(x, t - 35) - light(x, t - 45) > 120) hits++;
+          if (light(x, b - 45) - light(x, b - 35) > 120) hits++;
+        }
+        return hits;
+      };
+      const fullHits = edgeHits(minX, cw, fullHeight);
+      if (fullHits >= 5 && fullHits >= edgeHits(vx, vw, vh) + 2) {
+        return { x: minX, y: minY, w: cw, h: fullHeight };
+      }
+    }
   } else if (ch > (cw * 9) / 16 + 2) {
     vh = (cw * 9) / 16;
     vy += (ch - vh) * 0.5;

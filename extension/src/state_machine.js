@@ -80,6 +80,14 @@ export function validateConservation(reading, lang = CONTRACT_LANG) {
   return issue ? resolve(issue, lang) : null;
 }
 
+export function matchesAdvice(advice, reading, meta) {
+  if (meta.turn === "theirs") return false;
+  if (meta.ourScore !== null && meta.ourScore !== advice.ourScore) return false;
+  if (meta.theirScore !== null && meta.theirScore !== advice.theirScore) return false;
+  return ["board", "ours", "theirs"].every((zone) =>
+    reading[zone].every((card, i) => card === "?" || card === advice[zone][i]));
+}
+
 export function hasKnownConflict(frames) {
   if (!frames.length) return false;
   const flat = frames.map((r) => [...r.board, ...r.ours, ...r.theirs]);
@@ -306,8 +314,18 @@ export class MatchStateMachine {
     this.lastWarningSpec = null;
   }
 
-  setManualLockedSlots(slots) {
+  // A correction replaces a mistaken observation within the same turn.
+  // Automatic transitions must still reject rollbacks from this new baseline.
+  correct(reading, meta, slots) {
+    const issue = validateConservationIssue(reading);
+    if (issue) throw new Error(resolve(issue));
     this.lockedSlots = new Set(slots);
+    this.oursTradesThisTurn = slots.size;
+    const prev = this.lastCommitted;
+    const sameHand = prev && reading.ours.every((card, i) => card === prev.reading.ours[i]);
+    this.lastCommitted = { reading, ...meta, ourPatches: sameHand ? prev.ourPatches : [] };
+    this.lastWarning = null;
+    this.lastWarningSpec = null;
   }
 
   step(reading, meta, ourPatches = [], visualLockedSlots = new Set()) {
