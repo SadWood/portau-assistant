@@ -18,50 +18,24 @@ export function createRecognizer({ cards, digits, ui }) {
   };
 }
 
-// One outstanding recognition at most. While busy, the capture loop keeps
-// only the newest frame. A failed worker leaves the next frame to the UI.
-export function createVision(models) {
-  let worker, local, pending;
-  function disable(error) {
-    worker?.terminate();
-    worker = null;
-    pending?.reject(error);
-    pending = null;
-    console.warn("[Portau] Falling back to local recognition", error);
+let capCtx;
+
+export function drawSourceRGBA(source) {
+  const srcW = source.displayWidth || source.videoWidth;
+  const srcH = source.displayHeight || source.videoHeight;
+  if (!srcW || !srcH) return null;
+  if (!capCtx) {
+    const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
+    capCtx = canvas.getContext("2d", { willReadFrequently: true });
   }
-  try {
-    worker = new Worker(new URL("./vision-worker.js", import.meta.url), { type: "module" });
-    worker.onerror = (event) => disable(new Error(event.message));
-    worker.onmessageerror = () => disable(new Error("Invalid worker response"));
-    worker.onmessage = ({ data }) => {
-      if (data.error) return disable(new Error(data.error));
-      if (!pending) return;
-      pending.resolve(data);
-      pending = null;
-    };
-    worker.postMessage({ models });
-  } catch (error) {
-    disable(error);
+  const capCanvas = capCtx.canvas;
+  const scale = Math.min(1, 2048 / srcW);
+  const w = Math.max(320, Math.round(srcW * scale));
+  const h = Math.max(200, Math.round(srcH * scale));
+  if (capCanvas.width !== w || capCanvas.height !== h) {
+    capCanvas.width = w;
+    capCanvas.height = h;
   }
-  const recognize = async (frame) => {
-    if (!worker) {
-      local ??= createRecognizer(models);
-      return local(frame);
-    }
-    if (pending) throw new Error("Recognition already running");
-    return new Promise((resolve, reject) => {
-      pending = { resolve, reject, start: performance.now() };
-      try {
-        worker.postMessage(frame, [frame.rgba.buffer]);
-      } catch (error) {
-        disable(error);
-      }
-    });
-  };
-  // Run the watchdog on the active window's clock, including when the
-  // opener's timers are throttled and the worker stops responding.
-  recognize.checkTimeout = () => {
-    if (pending && performance.now() - pending.start >= 2000) disable(new Error("Recognition timed out"));
-  };
-  return recognize;
+  capCtx.drawImage(source, 0, 0, w, h);
+  return { rgba: capCtx.getImageData(0, 0, w, h).data, w, h };
 }

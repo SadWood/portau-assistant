@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { captureLatest } from "../extension/src/capture-worker.js";
 import { FrameSource } from "../extension/src/frame_source.js";
 import { detectViewport } from "../extension/src/geometry.js";
 import { MatchRecorder } from "../extension/src/recorder.js";
@@ -171,6 +172,10 @@ console.log("[PASS] frozen video recovery and adaptive readback rate");
   const tradeTip = { ...played, ...next, lockedSlots: new Set(), topOption: { action: {kind: "tradeOne", index: 0} } };
   const occupied = { ...before, board: [..."...4.*.8....K"] };
   const hidden = { ...before, ours: ["7", "9", "Q", "?"] };
+  const pending = { ...before, ...meta, lockedSlots: new Set() };
+  assert.ok(!state.shouldRetireAdvice(pending, before, meta, new Set()));
+  assert.ok(state.shouldRetireAdvice(pending, played, next, new Set()));
+  assert.ok(state.shouldRetireAdvice(pending, before, meta, new Set([1])));
   assert.ok(state.shouldRetireAdvice(playTip, played, next, new Set()));
   assert.ok(state.shouldRetireAdvice(playTip, occupied, meta, new Set()));
   assert.ok(!state.shouldRetireAdvice(playTip, hidden, meta, new Set()));
@@ -236,7 +241,22 @@ console.log("[PASS] obsolete play and trade tips, pending refresh, no duplicate 
     await Promise.resolve();
     source.check();
     assert.ok(!source.usingVideo, "let a racing reader deliver the refresh");
-    await new Promise(resolve => setTimeout(resolve, 180));
+    await new Promise(resolve => setTimeout(resolve, 210));
+    source.check(true);
+    assert.ok(!source.usingVideo, "one refresh must tolerate 210 ms of delayed delivery");
+    await Promise.resolve();
+    source.arrived();
+    assert.equal(source.take(), backup);
+    assert.equal(source.take(), null);
+    // Two successful probes and a sustained silent reader still warrant recovery.
+    source.arrival -= 650;
+    source.refreshAfter = 0;
+    source.check();
+    await Promise.resolve();
+    source.refreshAfter = 0;
+    source.check();
+    await Promise.resolve();
+    source.arrival -= 300;
     source.check();
     assert.equal(backup.srcObject, stream, "live track with silent reader should switch early");
     assert.equal(source.take(), null);
@@ -294,6 +314,30 @@ console.log("[PASS] early recovery from a silent reader on a live track");
 }
 console.log("[PASS] repeated stalls recover automatically, late reader cannot replace the new one");
 
+// UI backpressure: a burst only signals readiness once. The last static
+// frame must remain available, and each frame has exactly one owner.
+{
+  let feed;
+  const stream = new ReadableStream({ start(controller) { feed = controller; } });
+  const events = [], closed = [];
+  const take = captureLatest(stream, message => events.push(message));
+  for (let i = 1; i <= 4; i++) feed.enqueue({ i, close: () => closed.push(i) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events.map(e => e.ready), [1]);
+  assert.deepEqual(closed, [1, 2, 3]);
+  const { frame, count } = take();
+  assert.equal(count, 4);
+  assert.equal(frame.i, 4);
+  frame.close();
+  assert.equal(take().frame, null);
+  feed.enqueue({ close: () => closed.push(5) });
+  feed.close();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(closed, [1, 2, 3, 4, 5]);
+  assert.ok(events.at(-1).ended);
+}
+console.log("[PASS] bounded capture notifications, latest frame ownership and shutdown");
+
 // The capture timer can run first after a busy UI thread. A fresh worker
 // frame may already be waiting in the next task on that same thread.
 {
@@ -314,23 +358,28 @@ console.log("[PASS] repeated stalls recover automatically, late reader cannot re
     await source.start();
     const worker = workers[0];
     assert.ok(worker, "transfer the stream to a worker");
-    const frame = () => ({ close() { this.closed = true; } });
-    const send = (value, age = 0) => worker.onmessage({ data: {
-      frame: value, time: performance.timeOrigin + performance.now() - age,
+    const send = (count, age = 0) => worker.onmessage({ data: {
+      ready: count, time: performance.timeOrigin + performance.now() - age,
     }});
     source.lastCheck -= 2250;
     source.arrival -= 2250;
     track.stats.deliveredFrames += 40;
     source.check();
     assert.equal(source.reconnects, 0, "let queued frames run before changing channel");
-    const old = frame();
-    send(old, 2100);
-    assert.ok(old.closed && worker.ack);
+    send(1, 2100);
     assert.equal(source.take(), null);
-    const fresh = frame();
-    send(fresh);
-    assert.equal(source.take(), fresh);
+    send(2, 520);
+    const input = source.take();
+    assert.equal(input, worker, "keep the latest frame in the worker across short UI stalls");
+    const task = source.recognize(input, { reset: true, recheck: [13] });
+    assert.deepEqual(worker.ack, { reset: true, recheck: [13] });
+    worker.onmessage({ data: { sample: { ok: true }, time: performance.timeOrigin + performance.now() - 540 } });
+    assert.ok((await task).ok);
     assert.equal(source.take(), null);
+    send(3);
+    const expired = source.recognize(source.take(), { reset: false, recheck: [] });
+    worker.onmessage({ data: { sample: { ok: false }, time: performance.timeOrigin + performance.now() - 2100 } });
+    assert.equal(await expired, null, "never vote on stale results");
     track.muted = true;
     source.arrival -= 1400;
     let probes = 0;
@@ -341,9 +390,7 @@ console.log("[PASS] repeated stalls recover automatically, late reader cannot re
     track.muted = false;
     source.check();
     assert.ok(worker.stopped);
-    const late = frame();
-    send(late);
-    assert.ok(late.closed);
+    send(4);
     assert.equal(source.take(), null);
   } finally {
     source.close();
@@ -352,6 +399,77 @@ console.log("[PASS] repeated stalls recover automatically, late reader cannot re
   }
 }
 console.log("[PASS] delayed PiP checks, muted track probes and late worker frames");
+
+// A timeout must release the caller, rebuild the worker and ignore its late reply.
+{
+  const track = { readyState: "live", muted: false };
+  globalThis.MediaStreamTrackProcessor = class { readable = {}; };
+  globalThis.Worker = class {
+    postMessage() {}
+    terminate() { this.stopped = true; }
+  };
+  const source = new FrameSource({ getVideoTracks: () => [track] }, {...video}, () => {}, () => {});
+  try {
+    await source.start();
+    const old = source.worker;
+    const notify = (w) => w.onmessage({data: {ready: 1, time: performance.timeOrigin + performance.now()}});
+    notify(old);
+    const task = source.recognize(source.take(), {reset: true, recheck: []});
+    source.pending.start -= 2100;
+    source.lastCheck -= 2100;
+    source.check();
+    assert.ok(!old.stopped, "let a queued result run before hitting the watchdog on UI resume");
+    source.pending.graceUntil = performance.now() - 1;
+    source.check();
+    assert.equal(await task, null);
+    assert.ok(old.stopped && source.worker && source.worker !== old);
+    notify(source.worker);
+    const next = source.recognize(source.take(), {reset: true, recheck: []});
+    old.onmessage({data: {sample: {stale: true}}});
+    source.worker.onmessage({data: {sample: {fresh: true}, time: performance.timeOrigin + performance.now()}});
+    assert.deepEqual(await next, {fresh: true});
+  } finally {
+    source.close();
+    delete globalThis.Worker;
+    delete globalThis.MediaStreamTrackProcessor;
+  }
+}
+console.log("[PASS] vision timeout recovery and isolation from stale replies");
+
+// Video fallback can transfer a snapshot without a UI canvas readback.
+{
+  const backup = { ...video, frames: 0 };
+  const original = globalThis.VideoFrame;
+  globalThis.VideoFrame = class {
+    constructor(element) { assert.equal(element, backup); }
+  };
+  globalThis.Worker = class {
+    postMessage(data, transfer) {
+      if (data.frame) {
+        assert.deepEqual(transfer, [data.frame]);
+        assert.equal(data.rgba, undefined);
+        this.onmessage({ data: { time: data.time, sample: { ok: true } } });
+      }
+    }
+    terminate() {}
+  };
+  const source = new FrameSource(stream, backup, () => {}, () => {});
+  try {
+    await source.start();
+    backup.frames++;
+    source.check();
+    const input = source.take();
+    assert.equal(input, backup);
+    assert.ok((await source.recognize(input, { reset: true, recheck: [] })).ok);
+    assert.equal(source.take(), null);
+  } finally {
+    source.close();
+    delete globalThis.Worker;
+    if (original) globalThis.VideoFrame = original;
+    else delete globalThis.VideoFrame;
+  }
+}
+console.log("[PASS] backup video snapshot avoids UI readback");
 
 // A browser may have both APIs but reject transfer of a processor stream.
 {

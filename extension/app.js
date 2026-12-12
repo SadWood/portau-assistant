@@ -1,6 +1,6 @@
 import { RANKS } from "./src/geometry.js";
 import { loadFloat16Model } from "./src/cnn.js";
-import { createVision } from "./src/vision.js";
+import { createSearch } from "./src/async_search.js";
 import { CAPTURE_FPS, FrameSource } from "./src/frame_source.js";
 import { fuseDetailedReadings } from "./src/recognizer.js";
 import {
@@ -22,7 +22,6 @@ import {
 } from "./src/state_machine.js";
 import {
   PortauPosition,
-  searchPortauV2,
   explainSearchRecommendation,
   visibleAlternativeOptions,
 } from "./src/search_engine.js";
@@ -48,7 +47,15 @@ const $ = (id) =>
   document.getElementById(id) ||
   (pipWindow && !pipWindow.closed ? pipWindow.document.getElementById(id) : null);
 
-let recognizeFrame = null;
+let models = null;
+const search = createSearch();
+let pendingAdvice = null;
+
+function cancelSearch() {
+  pendingAdvice = null;
+  search.cancel();
+}
+
 let mediaStream = null;
 let source = null;
 let revision = 0;
@@ -66,6 +73,7 @@ let isCompactMode = false;
 let lastConnector = null;
 
 function invalidateSamples() {
+  cancelSearch();
   revision++;
   nextRecheck = null;
   samples = [];
@@ -76,6 +84,7 @@ function invalidateSamples() {
 // Withdrawing an obsolete tip is not a new match or an accepted reading.
 // Preserve both the last committed position and the samples collected so far.
 function withdrawAdvice() {
+  cancelSearch();
   nextRecheck = performance.now() + 600;
   latchedAdvice = null;
   window.speechSynthesis?.cancel();
@@ -90,12 +99,15 @@ function updateDiagnostics() {
   const now = performance.now();
   const age = (time) => time == null ? "--" : ((now - time) / 1000).toFixed(1);
   const text = tr("status.diagnostics", {
-    channel: source ? tr(source.track.muted ? "status.muted" : source.usingVideo ? "status.video" : source.worker ? "status.worker" : "status.reader") : "--",
+    channel: source ? tr(source.track.muted ? "status.muted" : source.usingVideo ? "status.video" : source.streaming ? "status.worker" : "status.reader") : "--",
     retries: source?.reconnects ?? 0,
     fps: source?.fps ?? 0,
     incoming: source?.sourceFps ?? "--",
     gap: Math.round(source?.maxGap ?? 0),
     cost: source?.cost == null ? "--" : Math.round(source.cost),
+    draw: source?.drawMs == null ? "--" : Math.round(source.drawMs),
+    infer: source?.inferMs == null ? "--" : Math.round(source.inferMs),
+    search: !source || search.cost == null ? "--" : Math.round(search.cost),
     result: age(source?.lastResult),
     confirmed: age(lastConfirmed),
   });
@@ -114,12 +126,12 @@ function showUnavailable(spec) {
 
 function checkCapture() {
   if (!source || isPaused) return;
-  recognizeFrame.checkTimeout();
+  search.checkTimeout();
   source.check(samples.length > 0 || nextRecheck !== null);
   updateDiagnostics();
   if (editingScoreSide !== null || activePickerTarget !== null) return;
   const now = performance.now();
-  if (latchedAdvice && (now >= (latchedAdvice.heldUntil ?? Infinity) ||
+  if ((pendingAdvice || latchedAdvice) && (now >= (latchedAdvice?.heldUntil ?? Infinity) ||
       (source.lastResult !== null && now - source.lastResult >= 1200))) {
     withdrawAdvice();
     resetCache = true;
@@ -233,7 +245,6 @@ let lastSpokenSig = null;
 let boundDirHandle = null;
 let activePickerTarget = null;
 let editingScoreSide = null;
-let analysisToken = 0;
 
 const handOptions = ["?", ...RANKS, "Joker"];
 const STORAGE_KEY = "portau_saved_matches_v1";
@@ -1315,7 +1326,7 @@ function syncManualPickers(reading, meta, locked, preserveManual) {
   }
 }
 
-function evaluateAndRender({
+async function evaluateAndRender({
   reading,
   ours,
   theirs,
@@ -1325,14 +1336,30 @@ function evaluateAndRender({
   matchID = null,
   statusPrefix = null,
 }) {
-  const token = ++analysisToken;
+  locked = new Set(locked);
+  const request = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked };
+  pendingAdvice = request;
+  latchedAdvice = null;
   const lockedArr = [...locked].sort((a, b) => a - b);
   const left = Math.max(0, 4 - lockedArr.length);
   const pos = PortauPosition.read(reading, ours, theirs, lockedArr, left, 4);
-  const options = pos && !pos.finished ? searchPortauV2(pos, 256) : [];
-  if (token !== analysisToken) return;
-
-  if (!options.length) {
+  let options;
+  try {
+    const task = search.run(reading, ours, theirs, lockedArr);
+    // A confirmed board can be displayed before its recommendation is ready.
+    const title = msg("status.searching");
+    setStatus(title);
+    renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours",
+      lockedSlots: locked, bannerBadge: msg("banner.pending.badge"), bannerTitle: title });
+    options = await task;
+  } catch (error) {
+    if (pendingAdvice === request) showUnavailable(msg("status.error", { err: error.message }));
+    return;
+  }
+  if (pendingAdvice !== request) return;
+  pendingAdvice = null;
+  if (!options?.length) {
+    setStatus(msg("banner.noMoves.title"));
     latchedAdvice = null;
     renderVisualBoard({
       reading,
@@ -1408,24 +1435,6 @@ function evaluateAndRender({
   maybeSpeakPrompt(voicePrompt, voiceSig);
 }
 
-const capCanvas = typeof OffscreenCanvas !== "undefined"
-  ? new OffscreenCanvas(1, 1)
-  : document.createElement("canvas");
-const capCtx = capCanvas.getContext("2d", { willReadFrequently: true });
-
-function drawSourceRGBA(source, srcW, srcH) {
-  if (!srcW || !srcH) return null;
-  const scale = Math.min(1, 2048 / srcW);
-  const w = Math.max(320, Math.round(srcW * scale));
-  const h = Math.max(200, Math.round(srcH * scale));
-  if (capCanvas.width !== w || capCanvas.height !== h) {
-    capCanvas.width = w;
-    capCanvas.height = h;
-  }
-  capCtx.drawImage(source, 0, 0, w, h);
-  return { rgba: capCtx.getImageData(0, 0, w, h).data, w, h };
-}
-
 function settlementTitle(outcome, opponentName, ourScore, theirScore) {
   return msg("settle.title", {
     outcome: msg(["win", "loss", "tie"].includes(outcome) ? `settle.${outcome}` : "settle.generic"),
@@ -1444,18 +1453,21 @@ async function pollOnce() {
   const stamp = revision;
   const start = performance.now();
   try {
-    const frame = drawSourceRGBA(input, input.displayWidth || input.videoWidth, input.displayHeight || input.videoHeight);
-    if (!frame) return;
-    const task = recognizeFrame({ ...frame, reset: resetCache, recheck });
+    const task = source.recognize(input, { reset: resetCache, recheck });
     recheck = [];
     resetCache = false;
     const sample = await task;
     if (stamp !== revision || isPaused || editingScoreSide !== null || activePickerTarget !== null) return;
+    if (!sample) {
+      resetCache = true;
+      return;
+    }
     source.recordCost(start);
     const { det, meta: current } = sample;
     const guarded = manualOverrideActive && current.inGame &&
       rawSigOf(det.reading, current, det.visualLockedSlots) === manualGuardRawSig;
-    if (latchedAdvice && !guarded && shouldRetireAdvice(latchedAdvice, det.reading, current, det.visualLockedSlots)) {
+    const advice = pendingAdvice ?? latchedAdvice;
+    if (advice && !guarded && shouldRetireAdvice(advice, det.reading, current, det.visualLockedSlots)) {
       withdrawAdvice();
     }
     if (!samples.length && current.inGame) {
@@ -1540,6 +1552,7 @@ async function pollOnce() {
 
     if (!meta.inGame) {
       if (meta.settlement) {
+        cancelSearch();
         nextRecheck = null;
         consecutiveOutOfGame = 2;
         automaticInvalid = true;
@@ -1614,6 +1627,7 @@ async function pollOnce() {
       if (acceptedMeta?.inGame && consecutiveOutOfGame < 2) {
         return;
       }
+      cancelSearch();
       automaticInvalid = true;
       nextRecheck = null;
       latchedAdvice = null;
@@ -1679,6 +1693,7 @@ async function pollOnce() {
         setStatus(msg("status.latched"));
         return;
       }
+      cancelSearch();
       latchedAdvice = null;
 
       const fusedWait = describeWaitSlots([reading]);
@@ -1768,6 +1783,7 @@ async function pollOnce() {
       return;
     }
 
+    cancelSearch();
     automaticInvalid = false;
     nextRecheck = null;
     lastConfirmed = source.lastResult;
@@ -1909,7 +1925,7 @@ function stopCapture() {
 
 async function startCapture() {
   try {
-    if (!recognizeFrame) {
+    if (!models) {
       setStatus(msg("status.loading"));
       return;
     }
@@ -1933,7 +1949,7 @@ async function startCapture() {
     const video = $("capture-video");
     lastReading = null;
     source = new FrameSource(stream, video, pollOnce, () =>
-      showUnavailable(msg(track.muted ? "status.trackMuted" : "status.stalled")), checkCapture);
+      showUnavailable(msg(track.muted ? "status.trackMuted" : "status.stalled")), checkCapture, models);
     track.addEventListener("mute", () => {
       if (mediaStream !== stream) return;
       source.stall();
@@ -2049,11 +2065,11 @@ async function init() {
       uiRes.json(),
       uiBinRes.arrayBuffer(),
     ]);
-    recognizeFrame = createVision({
+    models = {
       cards: loadFloat16Model(cardManifest, cardBin),
       digits: loadFloat16Model(digitManifest, digitBin),
       ui: loadFloat16Model(uiManifest, uiBin),
-    });
+    };
     setStatus(msg("status.ready"));
   } catch (err) {
     console.warn("[Portau] Card reading could not start:", err);

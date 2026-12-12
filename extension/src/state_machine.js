@@ -91,10 +91,10 @@ export function matchesAdvice(advice, reading, meta) {
 // Negative evidence can invalidate a move before the whole position is
 // readable. Never treat "?" alone as proof that a card was played.
 export function shouldRetireAdvice(advice, reading, meta, locks) {
-  const action = advice.topOption.action;
-  const target = reading.board[action.slot];
-  if (action.kind === "play" && target !== "?" && target !== ".") return true;
-  if (action.kind === "reclaim" && target !== "?" && target !== "*") return true;
+  const action = advice.topOption?.action;
+  const target = reading.board[action?.slot];
+  if (action?.kind === "play" && target !== "?" && target !== ".") return true;
+  if (action?.kind === "reclaim" && target !== "?" && target !== "*") return true;
   if (meta.settlement || [...locks].some((i) => !advice.lockedSlots.has(i))) return true;
   return !matchesAdvice(advice, reading, meta);
 }

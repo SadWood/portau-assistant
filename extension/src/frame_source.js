@@ -1,17 +1,24 @@
+import { createRecognizer, drawSourceRGBA } from "./vision.js";
+
 export const CAPTURE_FPS = 20;
 const FRAME_MS = 1000 / CAPTURE_FPS;
 const STALL_MS = 1200;
 
 // Keep only the newest frame while recognition runs or the editor is open.
 export class FrameSource {
-  constructor(stream, video, onFrame, onStall, onIdle = () => this.check()) {
+  constructor(stream, video, onFrame, onStall, onIdle = () => this.check(), models = null) {
     this.stream = stream;
     this.video = video;
     this.onFrame = onFrame;
     this.onStall = onStall;
     this.onIdle = onIdle;
+    this.models = models;
+    this.failures = 0;
+    this.retryAt = 0;
+    this.streaming = false;
     this.worker = null;
     this.workerDisabled = false;
+    this.transferFrames = typeof VideoFrame === "function";
     this.track = stream.getVideoTracks()[0];
     this.arrival = performance.now();
     this.lastCheck = this.arrival;
@@ -43,13 +50,12 @@ export class FrameSource {
     let reader = null;
     try {
       const readable = new MediaStreamTrackProcessor({ track: this.track }).readable;
-      if (!this.workerDisabled && typeof Worker === "function") {
+      if (!this.workerDisabled && performance.now() >= this.retryAt && typeof Worker === "function") {
         try {
           this.startWorker(readable);
           return;
         } catch (error) {
-          this.worker?.terminate();
-          this.worker = null;
+          this.stopWorker();
           this.workerDisabled = true;
           console.warn("[Portau] Stream transfer unavailable", error);
         }
@@ -72,42 +78,134 @@ export class FrameSource {
     if (reader === this.reader) this.fallback();
   }
 
-  startWorker(readable) {
-    const worker = new Worker(new URL("./capture-worker.js", import.meta.url), { type: "module" });
+  startWorker(readable = null) {
+    const worker = new Worker(new URL("./vision-worker.js", import.meta.url), { type: "module" });
     this.worker = worker;
-    const retryDirect = () => {
+    this.streaming = !!readable;
+    this.workerCount = 0;
+    this.local = null;
+    worker.onerror = worker.onmessageerror = error => this.failWorker(worker, error);
+    worker.onmessage = ({ data }) => {
       if (worker !== this.worker) return;
-      this.workerDisabled = true;
-      this.releaseReader();
+      if (data.ended || data.error) return this.failWorker(worker, data.error || "Reader ended");
+      if (data.idle) return this.onIdle();
+      const now = performance.now();
+      const age = now - (data.time - performance.timeOrigin);
+      if (data.ready) {
+        if (this.track.muted || age >= STALL_MS || data.ready <= this.workerCount) return;
+        const received = data.ready - this.workerCount;
+        this.workerCount = data.ready;
+        this.arrived(received, now - age);
+        return;
+      }
+      if (!this.pending) return;
+      const { resolve } = this.pending;
+      this.pending = null;
+      // The worker can replace the announced frame before the read command.
+      // All earlier notifications precede this response on the same port.
+      if (this.streaming) {
+        if (data.count > this.workerCount) {
+          this.seq += data.count - this.workerCount;
+          this.workerCount = data.count;
+          this.arrival = now - age;
+        }
+        this.consumed = this.seq;
+      }
+      this.drawMs = data.drawMs;
+      this.inferMs = data.inferMs;
+      this.failures = 0;
+      resolve(this.track.muted || age >= STALL_MS ? null : data.sample);
+    };
+    worker.postMessage({ models: this.models, readable }, readable ? [readable] : []);
+  }
+
+  stopWorker() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.streaming = false;
+    this.pending?.resolve(null);
+    this.pending = null;
+  }
+
+  failWorker(worker, error) {
+    if (this.closed || worker !== this.worker) return;
+    console.warn("[Portau] Recognition worker failed", error);
+    const streaming = this.streaming;
+    this.stopWorker();
+    if (!streaming) this.transferFrames = false;
+    this.failures++;
+    if (this.failures >= 2) this.retryAt = performance.now() + 5000;
+    if (streaming) {
+      this.reconnects++;
+      this.stall();
       this.arrival = performance.now();
       this.resetRefresh();
       this.start();
-    };
-    worker.onerror = worker.onmessageerror = retryDirect;
-    worker.onmessage = ({ data }) => {
-      const { frame, time } = data;
-      if (worker !== this.worker) return frame?.close();
-      if (data.ended) return retryDirect();
-      if (data.idle) return this.onIdle();
-      worker.postMessage("ack");
-      // Worker and UI have different time origins. Never vote on a frame
-      // that spent a long time in the UI task queue.
-      if (this.track.muted || performance.timeOrigin + performance.now() - time > 400) {
-        frame.close();
-        return;
-      }
-      this.frame?.close();
-      this.frame = frame;
-      this.arrived();
-    };
-    worker.postMessage({ readable }, [readable]);
+    }
   }
 
-  arrived() {
+  async recognize(input, settings) {
+    if (this.pending) throw new Error("Recognition already running");
+    const start = performance.now();
+    if (!this.worker && typeof Worker === "function" && start >= this.retryAt) {
+      try {
+        this.startWorker();
+      } catch (error) {
+        this.stopWorker();
+        this.retryAt = start + 5000;
+        console.warn("[Portau] Worker unavailable", error);
+      }
+    }
+    if (!this.worker) {
+      const pixels = drawSourceRGBA(input);
+      if (!pixels) return null;
+      this.local ??= createRecognizer({ ...this.models, cards: { ...this.models.cards } });
+      const drawn = performance.now();
+      const sample = this.local({ ...pixels, ...settings });
+      this.drawMs = drawn - start;
+      this.inferMs = performance.now() - drawn;
+      return sample;
+    }
+    let payload = settings;
+    let transfer = [];
+    if (!this.streaming) {
+      // Even without transferable streams the backup video or direct
+      // reader can often send one snapshot without reading pixels here.
+      const time = performance.timeOrigin + start;
+      let frame;
+      if (this.transferFrames) {
+        try {
+          frame = this.usingVideo ? new VideoFrame(input) : input.clone();
+        } catch {
+          this.transferFrames = false;
+        }
+      }
+      if (frame) {
+        payload = { ...settings, time, frame };
+        transfer = [frame];
+      } else {
+        const pixels = drawSourceRGBA(input);
+        if (!pixels) return null;
+        payload = { ...settings, ...pixels, time, drawMs: performance.now() - start };
+        transfer = [pixels.rgba.buffer];
+      }
+    }
+    return new Promise(resolve => {
+      this.pending = { start, resolve };
+      try {
+        this.worker.postMessage(payload, transfer);
+      } catch (error) {
+        payload.frame?.close();
+        this.failWorker(this.worker, error);
+      }
+    });
+  }
+
+  arrived(count = 1, at = performance.now()) {
     this.graceUntil = null;
-    this.seq++;
-    this.deliveryDeadline = null;
-    this.arrival = performance.now();
+    this.seq += count;
+    this.silentProbes = 0;
+    this.arrival = at;
     this.stalled = false;
     this.onFrame();
   }
@@ -116,7 +214,7 @@ export class FrameSource {
     if (this.closed || this.stalled || this.track.muted || this.track.readyState !== "live" ||
         this.seq === this.consumed || performance.now() < this.nextRead) return null;
     this.consumed = this.seq;
-    return this.frame ?? this.video;
+    return this.streaming ? this.worker : this.frame ?? this.video;
   }
 
   // Limit expensive readbacks under sustained load. Keep draining the
@@ -135,8 +233,7 @@ export class FrameSource {
   }
 
   releaseReader() {
-    this.worker?.terminate();
-    this.worker = null;
+    this.stopWorker();
     this.reader?.cancel().catch(() => {});
     this.reader = null;
     this.frame?.close();
@@ -183,7 +280,7 @@ export class FrameSource {
     this.graceUntil = null;
     this.capture = null;
     this.refreshPending = null;
-    this.deliveryDeadline = null;
+    this.silentProbes = 0;
     this.refreshAfter = 0;
   }
 
@@ -194,6 +291,7 @@ export class FrameSource {
     // permanently dependent on the video's playback counters.
     this.reconnects++;
     this.stall();
+    this.stopWorker();
     this.video.srcObject = null;
     this.usingVideo = false;
     this.resetRefresh();
@@ -218,7 +316,7 @@ export class FrameSource {
         bitmap.close();
         // Give the active channel time to deliver that same frame first.
         if (this.refreshPending === request && this.seq === seq) {
-          this.deliveryDeadline ??= performance.now() + 150;
+          this.silentProbes++;
         }
       }
     } catch (error) {
@@ -237,6 +335,11 @@ export class FrameSource {
     const gap = now - this.lastCheck;
     this.lastCheck = now;
     this.maxGap = Math.max(this.maxGap, gap);
+    if (this.pending && now - this.pending.start >= 2000) {
+      if (gap >= 500) this.pending.graceUntil ??= now + 150;
+      if (now >= (this.pending.graceUntil ?? 0)) this.failWorker(this.worker, "Recognition timed out");
+      return;
+    }
     if (now - this.rateStart >= 1000) {
       const scale = 1000 / (now - this.rateStart);
       const delivered = this.track.stats?.deliveredFrames;
@@ -267,7 +370,10 @@ export class FrameSource {
       }
     }
     const idle = now - this.arrival;
-    if (idle >= STALL_MS || (this.deliveryDeadline !== null && now >= this.deliveryDeadline)) {
+    // Give in-flight inference its own watchdog. One successful grab can
+    // race the reader, especially when the foreground game saturates the GPU.
+    if (this.streaming && this.pending) return;
+    if (idle >= STALL_MS || (idle >= 900 && this.silentProbes >= 2)) {
       // A delayed interval can beat the first queued frame on resume.
       // Grant one short grace period, never extend it on repeated late ticks.
       if (!this.usingVideo && gap >= 500 && this.graceUntil == null) this.graceUntil = now + 150;

@@ -1,41 +1,40 @@
-// At most one frame in transit and one waiting here. Keep draining the
-// capture track even while the PiP window is busy or stops painting.
-let pending = null;
-let inFlight = false;
-let lastFrame = performance.now();
-
-function sendLatest() {
-  if (inFlight || !pending) return;
-  self.postMessage(pending, [pending.frame]);
-  inFlight = true;
-  pending = null;
-}
-
-self.onmessage = async ({ data }) => {
-  if (data === "ack") {
-    inFlight = false;
-    sendLatest();
-    return;
+// Own one unconsumed frame. Replacements never cross the UI thread. Repeat
+// availability at most four times per second while the editor or UI is busy.
+export function captureLatest(readable, send) {
+  let latest = null;
+  let count = 0;
+  let notified = 0;
+  let last = performance.now();
+  function notify() {
+    notified = count;
+    send({ ready: count, time: performance.timeOrigin + last });
   }
   const timer = setInterval(() => {
-    if (!inFlight && performance.now() - lastFrame >= 250) self.postMessage({ idle: true });
+    if (latest && count !== notified) notify();
+    else if (performance.now() - last >= 250) send({ idle: true });
   }, 250);
-  try {
-    const reader = data.readable.getReader();
+  async function drain() {
+    const reader = readable.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      lastFrame = performance.now();
-      pending?.frame.close();
-      pending = { frame: value, time: performance.timeOrigin + lastFrame };
-      sendLatest();
+      const { value, done } = await reader.read();
+      if (done) return;
+      const replacing = !!latest;
+      latest?.close();
+      latest = value;
+      count++;
+      last = performance.now();
+      if (!replacing) notify();
     }
-  } catch (error) {
-    console.warn("[Portau] Capture worker stopped", error);
-  } finally {
-    clearInterval(timer);
-    pending?.frame.close();
-    pending = null;
-    self.postMessage({ ended: true });
   }
-};
+  drain().catch(error => console.warn("[Portau] Capture stopped", error)).finally(() => {
+    clearInterval(timer);
+    latest?.close();
+    latest = null;
+    send({ ended: true });
+  });
+  return () => {
+    const frame = latest;
+    latest = null;
+    return { frame, time: performance.timeOrigin + last, count };
+  };
+}

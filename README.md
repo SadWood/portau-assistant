@@ -55,9 +55,11 @@ The assistant targets 20 frames per second and slows recognition under sustained
 
 When a play, trade or score change contradicts a tip, the assistant clears the tip and stops speaking. While confirming a change, it requests a fresh frame after roughly 150 ms without an update. Delivery depends on the browser and the shared window.
 
-When supported, a dedicated worker keeps the most recent frame while the window is busy. If stream transfer fails, capture continues in the window.
+When supported, one worker captures and reads the latest frame while a second calculates the next move. The panel shows the confirmed cards immediately and discards pending tips when the position changes.
 
-Enable **Diagnostics** to see the capture method, channel switches, source and received frame rates, longest check interval, recognition time, and time since the latest reading and confirmation. The source rate comes from browser track statistics when available. A rising confirmation age while readings continue means the position is still being checked.
+A single refresh arriving ahead of the normal stream no longer triggers a channel switch. The assistant attempts recovery if frames stop arriving. If stream transfer fails, capture continues in the window or through a backup video.
+
+Enable **Diagnostics** to see the capture method, channel switches, source and received frame rates, longest check interval, time spent drawing, reading cards and searching for a move, and time since the latest reading and confirmation. Total recognition time includes worker communication and excludes the move search. The source rate comes from browser track statistics when available. A rising confirmation age while readings continue means the position is still being checked.
 
 ### Language
 
