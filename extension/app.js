@@ -5,6 +5,7 @@ import { CAPTURE_FPS, FrameSource } from "./src/frame_source.js";
 import { fuseDetailedReadings } from "./src/recognizer.js";
 import {
   MatchStateMachine,
+  JOKER_CONFIRM_FRAMES,
   matchesAdvice,
   shouldRetireAdvice,
   slotPoints,
@@ -653,7 +654,7 @@ function countOther20Cards(reading, excludeZone, excludeIdx) {
 }
 
 /** `editSummary` is a spec describing what the player just changed (shown at the start of the status bar). */
-function commitInteractiveEdit(editSummary, nextLocked = null) {
+function commitInteractiveEdit(editSummary, nextLocked = null, editedSlot = null) {
   const reading = ensureEditableReading();
   lastReading = reading;
   manualOverrideActive = true;
@@ -713,7 +714,7 @@ function commitInteractiveEdit(editSummary, nextLocked = null) {
   }
 
   const meta = { inGame: true, ourScore, theirScore, turn: "ours" };
-  stateMachine.correct(reading, meta, locked);
+  stateMachine.correct(reading, meta, locked, editedSlot);
   acceptedRead = reading;
   acceptedMeta = meta;
   if (ourScore === null || theirScore === null) {
@@ -770,7 +771,7 @@ function cycleBoardTile(slotIdx) {
   reading.board[slotIdx] = chosen;
   lastReading = reading;
   const what = chosen === "." ? msg("edit.boardEmpty") : chosen === "*" ? msg("card.joker") : chosen;
-  commitInteractiveEdit(msg("edit.board", { rank, what }));
+  commitInteractiveEdit(msg("edit.board", { rank, what }), null, slotIdx);
 }
 
 function openHandCardPopover(zone, idx, triggerTile) {
@@ -1270,12 +1271,13 @@ function initManualPickers() {
     value: h,
     label: h === "?" ? msg("card.unknown") : h === "Joker" ? msg("card.joker") : h,
   }));
-  const onHandEdit = () => {
+  const onHandEdit = (event) => {
     const ours = [...$("pick-ours").querySelectorAll("select")].map((s) => s.value);
     const theirs = [...$("pick-theirs").querySelectorAll("select")].map((s) => s.value);
     const board = [...$("pick-board").querySelectorAll("select")].map((s) => s.value);
     lastReading = { board, ours, theirs };
-    commitInteractiveEdit(msg("edit.manual"));
+    const index = [...$("pick-board").querySelectorAll("select")].indexOf(event.target);
+    commitInteractiveEdit(msg("edit.manual"), null, index < 0 ? null : index);
   };
 
   for (let i = 0; i < 4; i++) $("pick-ours").appendChild(mkSelect(handItems, onHandEdit));
@@ -1480,6 +1482,15 @@ async function pollOnce() {
       }
     }
     if (current.settlement && samples.length < 2) return;
+    if (current.inGame && samples.length >= 3 && samples.length < JOKER_CONFIRM_FRAMES) {
+      const batch = samples.map(s => s.det);
+      if (samples.every(s => s.meta.inGame && !s.meta.settlement) &&
+          stateMachine.jokerCandidate(det.reading, batch) !== null &&
+          !hasKnownConflict(batch.map(f => f.reading)) && !needsMoreMeta(samples.map(s => s.meta))) {
+        recheck = slotsToRecheck(batch.map(f => f.reading), acceptedRead);
+        return;
+      }
+    }
     const detailedFrames = samples.map((s) => s.det);
     const frames = detailedFrames.map((d) => d.reading);
     const metas = samples.map((s) => s.meta);
@@ -1736,10 +1747,24 @@ async function pollOnce() {
       return;
     }
 
-    const outcome = stateMachine.step(reading, meta, lastPatches, fusedLocks);
+    // On slower three-frame confirmations, a single ordinary card seen
+    // during a deal must not become a permanent baseline.
+    const prior = stateMachine.lastCommitted?.reading.board;
+    if (prior && reading.board.some((v, i) => v === RANKS[i] && prior[i] !== v &&
+        detailedFrames.filter(f => f.inferred[8 + i] && f.reading.board[i] === v).length < 2)) {
+      showUnavailable(msg("status.confirming"));
+      return;
+    }
+    const evidence = metas.every(m => m.inGame && !m.settlement) ? detailedFrames : [];
+    const outcome = stateMachine.step(reading, meta, lastPatches, fusedLocks, evidence);
     if (outcome.kind === "ignored") {
       recorder.recordAnomaly("transition", outcome.reason, new Date(), outcome.reasonSpec);
-      showUnavailable(msg("status.transBlocked", { reason: outcome.reasonSpec }));
+      const { key, params } = outcome.reasonSpec;
+      if (key === "sm.illegalRollback" && params.new === "*") {
+        showUnavailable(msg("status.jokerConflict", { rank: params.rank }));
+      } else {
+        showUnavailable(msg("status.transBlocked", { reason: outcome.reasonSpec }));
+      }
       return;
     }
 
@@ -1763,6 +1788,7 @@ async function pollOnce() {
       minConfidence: latestConf,
       warning: outcome.warning,
       warningSpec: outcome.warningSpec,
+      correctedJokerSlot: outcome.correctedJokerSlot,
     });
     const activeMatchID = recorder.matchID;
     syncManualPickers(reading, meta, outcome.lockedSlots, manualOverrideActive);

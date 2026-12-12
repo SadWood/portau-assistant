@@ -27,7 +27,7 @@ export class MatchRecorder {
     this.hasAutoSavedCurrentMatch = false;
   }
 
-  recordStep({ reading, meta, lockedSlots, minConfidence, warning = null, warningSpec = null, now = new Date() }) {
+  recordStep({ reading, meta, lockedSlots, minConfidence, warning = null, warningSpec = null, correctedJokerSlot = null, now = new Date() }) {
     const sortedLocks = [...lockedSlots].sort((a, b) => a - b).map((i) => i + 1);
     const last = this.steps[this.steps.length - 1];
     if (
@@ -67,7 +67,7 @@ export class MatchRecorder {
 
     if (this.steps.length > 0) {
       const prev = this.steps[this.steps.length - 1];
-      const tr = MatchRecorder.inferTransitionAction(prev, step);
+      const tr = MatchRecorder.inferTransitionAction(prev, step, correctedJokerSlot);
       if (tr) {
         prev.inferredActor = tr.actor;
         prev.inferredNextAction = tr.label;
@@ -181,11 +181,14 @@ export class MatchRecorder {
   }
 
   /** Returns `{actor, action, label}`: `action` is engine-style data, `label` its stable CONTRACT_LANG text. */
-  static inferTransitionAction(prev, curr) {
+  static inferTransitionAction(prev, curr, correctedJokerSlot = null) {
     if (prev.board.length !== 13 || curr.board.length !== 13) return null;
     const result = (actor, action) => ({ actor, action, label: actionText(action, CONTRACT_LANG) });
     const diffs = [];
-    for (let i = 0; i < 13; i++) if (prev.board[i] !== curr.board[i]) diffs.push(i);
+    for (let i = 0; i < 13; i++) {
+      if (i === correctedJokerSlot && prev.board[i] === RANKS[i] && curr.board[i] === "*") continue;
+      if (prev.board[i] !== curr.board[i]) diffs.push(i);
+    }
 
     if (diffs.length === 1) {
       const s = diffs[0];

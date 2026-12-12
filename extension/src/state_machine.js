@@ -360,6 +360,8 @@ function ignored(reasonSpec) {
   return { kind: "ignored", reason: resolve(reasonSpec, CONTRACT_LANG), reasonSpec };
 }
 
+export const JOKER_CONFIRM_FRAMES = 5;
+
 export class MatchStateMachine {
   constructor() {
     this.resetMatch();
@@ -367,6 +369,7 @@ export class MatchStateMachine {
 
   resetMatch() {
     this.lastCommitted = null;
+    this.manualRanks = new Set();
     this.lockedSlots = new Set();
     this.oursTradesThisTurn = 0;
     this.oursTradesThisMatch = 0;
@@ -376,9 +379,13 @@ export class MatchStateMachine {
 
   // A correction replaces a mistaken observation within the same turn.
   // Automatic transitions must still reject rollbacks from this new baseline.
-  correct(reading, meta, slots) {
+  correct(reading, meta, slots, editedSlot = null) {
     const issue = validateConservationIssue(reading);
     if (issue) throw new Error(resolve(issue));
+    if (editedSlot !== null) this.manualRanks.add(editedSlot);
+    for (const i of this.manualRanks) {
+      if (reading.board[i] !== RANKS[i]) this.manualRanks.delete(i);
+    }
     this.lockedSlots = new Set(slots);
     this.oursTradesThisTurn = slots.size;
     const prev = this.lastCommitted;
@@ -388,7 +395,20 @@ export class MatchStateMachine {
     this.lastWarningSpec = null;
   }
 
-  step(reading, meta, ourPatches = [], visualLockedSlots = new Set()) {
+  // A corrected observation is not a legal move. Require fresh model runs
+  // for exactly one disputed slot. Other moves still need normal validation.
+  jokerCandidate(reading, frames) {
+    const prior = this.lastCommitted?.reading.board;
+    if (!prior || !frames.length) return null;
+    const conflicts = prior.flatMap((v, i) =>
+      v === RANKS[i] && reading.board[i] === "*" ? [i] : []);
+    const slot = conflicts[0];
+    if (conflicts.length !== 1 || this.manualRanks.has(slot)) return null;
+    return frames.every(f => f.inferred?.[8 + slot] && f.reading.board[slot] === "*" &&
+      f.boardProbs?.[slot]?.[13] >= 0.90) ? slot : null;
+  }
+
+  step(reading, meta, ourPatches = [], visualLockedSlots = new Set(), frames = []) {
     if (!meta.inGame) {
       return ignored(msg("sm.notInGame"));
     }
@@ -420,10 +440,21 @@ export class MatchStateMachine {
 
     let warning = null;
     let warningSpec = null;
+    let correctedJokerSlot = null;
     if (prev) {
+      let prior = prev.reading;
+      if (frames.length === JOKER_CONFIRM_FRAMES) {
+        const slot = this.jokerCandidate(reading, frames);
+        if (slot !== null) {
+          correctedJokerSlot = slot;
+          prior = { ...prior, board: prior.board.with(slot, "*") };
+          const issue = validateConservationIssue(prior);
+          if (issue) return ignored(msg("sm.consFailed", { err: issue }));
+        }
+      }
       const addedSlots = [];
       for (let i = 0; i < 13; i++) {
-        const oldCell = prev.reading.board[i];
+        const oldCell = prior.board[i];
         const newCell = reading.board[i];
         if (oldCell === newCell) continue;
         if (oldCell === ".") {
@@ -435,7 +466,7 @@ export class MatchStateMachine {
         }
       }
 
-      const boardChanged = reading.board.some((v, i) => v !== prev.reading.board[i]);
+      const boardChanged = reading.board.some((v, i) => v !== prior.board[i]);
       const turnChangedToOurs = prev.turn !== "ours" && meta.turn === "ours";
       const turnLeftOurs = meta.turn !== "ours";
 
@@ -470,7 +501,7 @@ export class MatchStateMachine {
         meta.theirScore !== null
       ) {
         const slot = addedSlots[0];
-        const pts = slotPoints(prev.reading.board, slot);
+        const pts = slotPoints(prior.board, slot);
         const dOur = meta.ourScore - prev.ourScore;
         const dTheir = meta.theirScore - prev.theirScore;
         if (pts !== null && dOur !== pts && dTheir !== pts && !(dOur === 0 && dTheir === 0)) {
@@ -502,6 +533,7 @@ export class MatchStateMachine {
       warning,
       warningSpec,
       isNewMatch,
+      correctedJokerSlot,
     };
   }
 

@@ -49,6 +49,8 @@ Install the extension on the computer that runs the game.
 
 Each board slot can be empty, hold a Joker, or hold an ordinary card whose rank is fixed by the slot. The assistant combines the scores for all ordinary ranks on the board. It still reads individual ranks in both hands and waits when the image is unclear.
 
+If a single board slot previously read as an ordinary card now looks like a Joker, the assistant checks it again. Five consecutive fresh readings with at least 90% Joker confidence can correct the old value if the card counts and remaining moves are valid. An ordinary card you set manually is protected for that match.
+
 The assistant targets 20 frames per second and slows recognition under sustained load. During a match, two clear, matching frames can confirm a change. New matches, Joker or lock changes, and conflicting readings need additional checks.
 
 When a play, trade or score change contradicts a tip, the assistant clears the tip and stops speaking. While confirming a change, it requests a fresh frame after roughly 150 ms without an update. Delivery depends on the browser and the shared window.

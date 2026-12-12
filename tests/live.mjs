@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { FrameSource } from "../extension/src/frame_source.js";
 import { detectViewport } from "../extension/src/geometry.js";
+import { MatchRecorder } from "../extension/src/recorder.js";
 import * as state from "../extension/src/state_machine.js";
 
 // Without evidence of a cropped card row, preserve the centered 16:9 fit.
@@ -389,3 +390,54 @@ console.log("[PASS] delayed PiP checks, muted track probes and late worker frame
   }
 }
 console.log("[PASS] unsupported transfer continues with the direct reader");
+
+// The 4–6 screenshot. A mistaken ordinary 6 should not block every later
+// batch of independent Joker readings. This is a correction, not a play.
+{
+  const atSix = {
+    board: [".", ".", ".", ".", "5", "6", ".", ".", ".", "10", ".", ".", "K"],
+    ours: ["Joker", "A", "A", "7"], theirs: ["3", "Q", "10", "Joker"],
+  };
+  const real = { ...atSix, board: atSix.board.with(5, "*") };
+  const scores = { ...meta, ourScore: 4, theirScore: 6 };
+  const observation = (p = 0.99, fresh = true, r = real) => ({
+    reading: r, inferred: Array(21).fill(fresh),
+    boardProbs: r.board.map(() => Object.assign(Array(15).fill(0), {13: p, 5: 1 - p})),
+  });
+  const strong = () => Array.from({ length: 5 }, () => observation());
+  const game = new state.MatchStateMachine();
+  game.step(atSix, scores, [], new Set([3]));
+  const submit = (frames, r = real) => game.step(r, scores, [], new Set(), frames);
+  for (const frames of [
+    [], strong().slice(1), strong().with(0, observation(0.76)),
+    strong().with(1, observation(1, false)), strong().with(2, observation(1, true, atSix)),
+  ]) assert.equal(submit(frames).kind, "ignored");
+  for (const r of [
+    { ...real, board: real.board.with(4, ".") },
+    { ...real, board: real.board.with(4, "*") },
+    { ...real, ours: ["Joker", "Joker", "Joker", "7"] },
+  ]) {
+    assert.equal(submit(strong().map(() => observation(1, true, r)), r).kind, "ignored");
+    assert.equal(game.lastCommitted.reading.board[5], "6");
+  }
+  assert.equal(submit(strong()).kind, "committed");
+  assert.deepEqual([...game.lockedSlots], [3]);
+  assert.equal(game.oursTradesThisMatch, 0);
+  assert.equal(game.lastCommitted.reading.board[5], "*");
+  assert.equal(submit([]).kind, "committed");
+  game.correct(atSix, scores, new Set(), 5);
+  assert.equal(submit(strong()).kind, "ignored", "protect a manually restored ordinary card");
+  game.resetMatch();
+  game.step(atSix, scores);
+  assert.equal(submit(strong()).kind, "committed");
+  assert.equal(game.step(atSix, scores).kind, "committed", "legal reclaim is still possible");
+  const recorder = new MatchRecorder();
+  recorder.recordStep({reading: atSix, meta: scores, lockedSlots: []});
+  const played = { ...real, board: real.board.with(0, "A") };
+  const after = { ...scores, ourScore: 6, turn: "theirs" };
+  const result = game.step(played, after, [], new Set(), strong().map(() => observation(1, true, played)));
+  assert.equal(result.correctedJokerSlot, 5);
+  recorder.recordStep({reading: played, meta: after, ...result});
+  assert.equal(recorder.steps[0].inferredActionData?.slot, 0, "record the real play alongside the correction");
+}
+console.log("[PASS] independent Joker correction, manual priority, locks and conservation");

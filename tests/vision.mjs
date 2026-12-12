@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadFloat16Model } from "../extension/src/cnn.js";
-import { recognizeCards, recognizeMeta } from "../extension/src/recognizer.js";
+import { MatchStateMachine, slotsToRecheck } from "../extension/src/state_machine.js";
+import { recognizeCards, recognizeMeta, fuseDetailedReadings } from "../extension/src/recognizer.js";
 
 function model(name) {
   const base = new URL("../extension/assets/", import.meta.url);
@@ -34,5 +35,16 @@ for (const [name, board, ours, theirs, ourScore, theirScore] of [
   assert.deepEqual(reading, { board: [...board], ours, theirs });
   assert.ok(minDigitConfidence >= 0.55 && minDigitConfidence <= 1);
   assert.deepEqual(meta, { inGame: true, ourScore, theirScore, turn: "ours", settlement: null });
-  console.log("[PASS]", name, viewport);
+  // Both demo images have a Joker in slot 6. Inject only the old mistake,
+  // then use five fresh model runs on the real board patches to correct it.
+  const sm = new MatchStateMachine();
+  const old = { ...reading, board: reading.board.with(5, "6") };
+  sm.step(old, meta);
+  const verify = slotsToRecheck([reading], old);
+  assert.deepEqual(verify, [13]);
+  const batch = Array.from({ length: 5 }, () => recognizeCards(buf, 1600, 875, cards, cache, verify));
+  const fused = fuseDetailedReadings(batch);
+  assert.equal(sm.step(fused, meta, [], new Set(), batch).correctedJokerSlot, 5);
+  assert.deepEqual(sm.lastCommitted.reading, reading);
+  console.log("[PASS]", name, viewport, "and Joker correction");
 }
