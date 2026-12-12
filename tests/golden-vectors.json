@@ -1,0 +1,6055 @@
+{
+  "schemaVersion": 1,
+  "strategyCases": [
+    {
+      "name": "reg_02a_one_blank_avoid_loss",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "*",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          ".",
+          "K"
+        ],
+        "ours": [
+          "6",
+          "Q",
+          "2",
+          "4"
+        ],
+        "theirs": [
+          "7",
+          "8",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 18,
+      "theirsScore": 26,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "单换第 3 张（2）",
+      "expectedTopWinShare": 0.37219251336898396,
+      "expectedTopMargin": -5.515355233002292,
+      "expectedIsExact": true,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "残局搏关键牌",
+      "expectedVoicePrompt": "单换第3张2",
+      "expectedOrderLabels": [
+        "单换第 3 张（2）",
+        "单换第 4 张（4）",
+        "用 6 换回鬼牌",
+        "单换第 2 张（Q）",
+        "单换第 1 张（6）",
+        "出Q → Q 位"
+      ]
+    },
+    {
+      "name": "reg_02b_one_blank_exact_tie",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "*",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          ".",
+          "K"
+        ],
+        "ours": [
+          "6",
+          "Q",
+          "2",
+          "4"
+        ],
+        "theirs": [
+          "7",
+          "8",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 18,
+      "theirsScore": 25,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出Q → Q 位",
+      "expectedTopWinShare": 0.5,
+      "expectedTopMargin": 0,
+      "expectedIsExact": true,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "残局胜算五五开",
+      "expectedVoicePrompt": "第2张Q放Q",
+      "expectedOrderLabels": [
+        "出Q → Q 位",
+        "用 6 换回鬼牌",
+        "单换第 3 张（2）",
+        "单换第 4 张（4）",
+        "单换第 2 张（Q）",
+        "单换第 1 张（6）"
+      ]
+    },
+    {
+      "name": "reg_08_midgame_12_actions",
+      "reading": {
+        "board": [
+          ".",
+          ".",
+          "3",
+          ".",
+          ".",
+          "6",
+          ".",
+          ".",
+          ".",
+          "10",
+          ".",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "A",
+          "4",
+          "8",
+          "Joker"
+        ],
+        "theirs": [
+          "2",
+          "7",
+          "J",
+          "K"
+        ]
+      },
+      "oursScore": 8,
+      "theirsScore": 9,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出鬼牌 → J 位",
+      "expectedTopWinShare": 0.91328125,
+      "expectedTopMargin": 8.6390625,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "先抢能拿 7 分的位置",
+      "expectedVoicePrompt": "第4张鬼牌放J",
+      "expectedOrderLabels": [
+        "出鬼牌 → J 位",
+        "出鬼牌 → 7 位",
+        "单换第 1 张（A）",
+        "出8 → 8 位",
+        "出鬼牌 → 9 位",
+        "单换第 2 张（4）",
+        "出鬼牌 → 5 位",
+        "出A → A 位",
+        "出4 → 4 位",
+        "单换第 3 张（8）",
+        "出鬼牌 → 2 位",
+        "单换第 4 张（鬼牌）",
+        "出鬼牌 → K 位",
+        "出鬼牌 → 8 位",
+        "出鬼牌 → 4 位",
+        "出鬼牌 → A 位"
+      ]
+    },
+    {
+      "name": "new_01_exact_reclaim_win",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "*",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "6",
+          "2",
+          "3",
+          "4"
+        ],
+        "theirs": [
+          "7",
+          "8",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 28,
+      "theirsScore": 18,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "用 6 换回鬼牌",
+      "expectedTopWinShare": 1,
+      "expectedTopMargin": 12.459679144385026,
+      "expectedIsExact": true,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "有望拿下残局",
+      "expectedVoicePrompt": "第1张6换回鬼牌",
+      "expectedOrderLabels": [
+        "用 6 换回鬼牌",
+        "单换第 1 张（6）",
+        "单换第 2 张（2）",
+        "单换第 3 张（3）",
+        "单换第 4 张（4）"
+      ]
+    },
+    {
+      "name": "new_02_exact_reclaim_hope",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "*",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "7",
+          "2",
+          "3",
+          "4"
+        ],
+        "theirs": [
+          "5",
+          "8",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 20,
+      "theirsScore": 22,
+      "lockedIndices": [],
+      "oursTradesLeft": 0,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "用 7 换回鬼牌",
+      "expectedTopWinShare": 0.45748663101604276,
+      "expectedTopMargin": 0.5745989304812831,
+      "expectedIsExact": true,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "回收鬼牌续命",
+      "expectedVoicePrompt": "第1张7换回鬼牌",
+      "expectedOrderLabels": [
+        "用 7 换回鬼牌"
+      ]
+    },
+    {
+      "name": "new_03_exact_endgame_tradeAll",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "2",
+          "3",
+          "4",
+          "5"
+        ],
+        "theirs": [
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      },
+      "oursScore": 20,
+      "theirsScore": 21,
+      "lockedIndices": [],
+      "oursTradesLeft": 0,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "全部交换并结束回合",
+      "expectedTopWinShare": 0.5593750000000001,
+      "expectedTopMargin": 1.5312500000000002,
+      "expectedIsExact": true,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "残局首选",
+      "expectedVoicePrompt": "全部交换",
+      "expectedOrderLabels": [
+        "全部交换并结束回合"
+      ]
+    },
+    {
+      "name": "new_04_exact_play_forced_loss",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "K",
+          "2",
+          "3",
+          "4"
+        ],
+        "theirs": [
+          "5",
+          "6",
+          "7",
+          "8"
+        ]
+      },
+      "oursScore": 10,
+      "theirsScore": 20,
+      "lockedIndices": [],
+      "oursTradesLeft": 0,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出K → K 位",
+      "expectedTopWinShare": 0,
+      "expectedTopMargin": -8,
+      "expectedIsExact": true,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "败局已定 · 直接出牌",
+      "expectedVoicePrompt": "第1张K放K",
+      "expectedOrderLabels": [
+        "出K → K 位"
+      ]
+    },
+    {
+      "name": "new_05_avoid_joker_reclaim",
+      "reading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          "5",
+          "6",
+          "7",
+          ".",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "Joker",
+          "2",
+          "4",
+          "5"
+        ],
+        "theirs": [
+          "8",
+          "6",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 15,
+      "theirsScore": 22,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出鬼牌 → 2 位",
+      "expectedTopWinShare": 0.25625000000000003,
+      "expectedTopMargin": -9.13125,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "避免送鬼牌被换回",
+      "expectedVoicePrompt": "第1张鬼牌放2",
+      "expectedOrderLabels": [
+        "出鬼牌 → 2 位",
+        "单换第 2 张（2）",
+        "单换第 3 张（4）",
+        "单换第 4 张（5）",
+        "单换第 1 张（鬼牌）",
+        "出鬼牌 → 8 位",
+        "出鬼牌 → 3 位",
+        "出2 → 2 位"
+      ]
+    },
+    {
+      "name": "new_06_suppress_opp_no_play",
+      "reading": {
+        "board": [
+          ".",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "A",
+          "3",
+          "4",
+          "5"
+        ],
+        "theirs": [
+          "2",
+          "6",
+          "7",
+          "8"
+        ]
+      },
+      "oursScore": 16,
+      "theirsScore": 18,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出A → A 位",
+      "expectedTopWinShare": 0.6953125,
+      "expectedTopMargin": 1.4765625000000002,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "压制对手无牌可出",
+      "expectedVoicePrompt": "第1张A放A",
+      "expectedOrderLabels": [
+        "出A → A 位",
+        "单换第 2 张（3）",
+        "单换第 3 张（4）",
+        "单换第 4 张（5）",
+        "单换第 1 张（A）"
+      ]
+    },
+    {
+      "name": "new_07_joker_mobility_play",
+      "reading": {
+        "board": [
+          ".",
+          ".",
+          "3",
+          "4",
+          ".",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "Joker",
+          "6",
+          "7",
+          "8"
+        ],
+        "theirs": [
+          "A",
+          "2",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 15,
+      "theirsScore": 16,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出鬼牌 → 2 位",
+      "expectedTopWinShare": 0.7578125000000001,
+      "expectedTopMargin": 1.3125,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "鬼牌机动卡位",
+      "expectedVoicePrompt": "第1张鬼牌放2",
+      "expectedOrderLabels": [
+        "出鬼牌 → 2 位",
+        "单换第 2 张（6）",
+        "单换第 3 张（7）",
+        "单换第 4 张（8）",
+        "单换第 1 张（鬼牌）",
+        "出鬼牌 → 5 位",
+        "出鬼牌 → A 位"
+      ]
+    },
+    {
+      "name": "new_08_no_placements_tradeOne",
+      "reading": {
+        "board": [
+          ".",
+          "2",
+          "3",
+          "4",
+          ".",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "3",
+          "4",
+          "6"
+        ],
+        "theirs": [
+          "7",
+          "8",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 16,
+      "theirsScore": 18,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "单换第 1 张（2）",
+      "expectedTopWinShare": 0.690234375,
+      "expectedTopMargin": 0.72578125,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "无牌可出 · 换废牌搏生机",
+      "expectedVoicePrompt": "单换第1张2",
+      "expectedOrderLabels": [
+        "单换第 1 张（2）",
+        "单换第 2 张（3）",
+        "单换第 3 张（4）",
+        "单换第 4 张（6）",
+        "全部交换并结束回合"
+      ]
+    },
+    {
+      "name": "new_09_tradeAll_zero_trades",
+      "reading": {
+        "board": [
+          ".",
+          "2",
+          "3",
+          "4",
+          ".",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "3",
+          "4",
+          "6"
+        ],
+        "theirs": [
+          "7",
+          "8",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 16,
+      "theirsScore": 18,
+      "lockedIndices": [],
+      "oursTradesLeft": 0,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "全部交换并结束回合",
+      "expectedTopWinShare": 0.44531250000000006,
+      "expectedTopMargin": -0.86328125,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "全手卡死 · 全部重抽",
+      "expectedVoicePrompt": "全部交换",
+      "expectedOrderLabels": [
+        "全部交换并结束回合"
+      ]
+    },
+    {
+      "name": "new_10_tradeAll_zero_score",
+      "reading": {
+        "board": [
+          ".",
+          ".",
+          "3",
+          ".",
+          "5",
+          "6",
+          ".",
+          "8",
+          "9",
+          "10",
+          ".",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "3",
+          "5",
+          "6",
+          "8"
+        ],
+        "theirs": [
+          "A",
+          "2",
+          "7",
+          "J"
+        ]
+      },
+      "oursScore": 0,
+      "theirsScore": 4,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "全部交换并结束回合",
+      "expectedTopWinShare": 0.06484375,
+      "expectedTopMargin": -12.316406250000002,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "全手卡死 · 全部重抽",
+      "expectedVoicePrompt": "全部交换",
+      "expectedOrderLabels": [
+        "全部交换并结束回合"
+      ]
+    },
+    {
+      "name": "new_11_dup_locked_voice_play",
+      "reading": {
+        "board": [
+          "A",
+          ".",
+          "3",
+          "4",
+          "5",
+          "6",
+          ".",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "K",
+          "2",
+          "2",
+          "9"
+        ],
+        "theirs": [
+          "3",
+          "4",
+          "6",
+          "8"
+        ]
+      },
+      "oursScore": 18,
+      "theirsScore": 17,
+      "lockedIndices": [
+        1
+      ],
+      "oursTradesLeft": 3,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出2 → 2 位",
+      "expectedTopWinShare": 0.994140625,
+      "expectedTopMargin": 7.378906250000001,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "先抢能拿 7 分的位置",
+      "expectedVoicePrompt": "第3张2放2",
+      "expectedOrderLabels": [
+        "出2 → 2 位",
+        "单换第 3 张（2）",
+        "单换第 4 张（9）",
+        "单换第 1 张（K）",
+        "出K → K 位"
+      ]
+    },
+    {
+      "name": "new_12_dup_locked_voice_reclaim",
+      "reading": {
+        "board": [
+          "A",
+          ".",
+          "3",
+          "4",
+          "5",
+          "*",
+          "7",
+          ".",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "6",
+          "6",
+          "7",
+          "10"
+        ],
+        "theirs": [
+          "A",
+          "3",
+          "4",
+          "5"
+        ]
+      },
+      "oursScore": 15,
+      "theirsScore": 16,
+      "lockedIndices": [
+        0
+      ],
+      "oursTradesLeft": 3,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "用 6 换回鬼牌",
+      "expectedTopWinShare": 0.7375,
+      "expectedTopMargin": 2.02421875,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "零成本回收鬼牌",
+      "expectedVoicePrompt": "第2张6换回鬼牌",
+      "expectedOrderLabels": [
+        "用 6 换回鬼牌",
+        "单换第 2 张（6）",
+        "单换第 3 张（7）",
+        "单换第 4 张（10）"
+      ]
+    },
+    {
+      "name": "new_13_midgame_early_avoid_7",
+      "reading": {
+        "board": [
+          ".",
+          ".",
+          ".",
+          "4",
+          ".",
+          ".",
+          ".",
+          "8",
+          ".",
+          ".",
+          ".",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "2",
+          "6",
+          "10",
+          "Joker"
+        ],
+        "theirs": [
+          "A",
+          "5",
+          "9",
+          "K"
+        ]
+      },
+      "oursScore": 4,
+      "theirsScore": 4,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出鬼牌 → J 位",
+      "expectedTopWinShare": 0.907421875,
+      "expectedTopMargin": 8.297656250000001,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "防对手下一手拿 7 分",
+      "expectedVoicePrompt": "第4张鬼牌放J",
+      "expectedOrderLabels": [
+        "出鬼牌 → J 位",
+        "出10 → 10 位",
+        "出鬼牌 → 5 位",
+        "出鬼牌 → 9 位",
+        "出鬼牌 → 7 位",
+        "出6 → 6 位",
+        "出2 → 2 位",
+        "出鬼牌 → 3 位",
+        "出鬼牌 → A 位",
+        "单换第 3 张（10）",
+        "单换第 2 张（6）",
+        "单换第 1 张（2）",
+        "出鬼牌 → 2 位",
+        "出鬼牌 → 10 位",
+        "单换第 4 张（鬼牌）",
+        "出鬼牌 → K 位",
+        "出鬼牌 → 6 位"
+      ]
+    },
+    {
+      "name": "new_14_midgame_close_tie",
+      "reading": {
+        "board": [
+          "A",
+          ".",
+          "3",
+          ".",
+          ".",
+          "6",
+          ".",
+          ".",
+          "9",
+          ".",
+          "J",
+          ".",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "5",
+          "8",
+          "10"
+        ],
+        "theirs": [
+          "4",
+          "7",
+          "Q",
+          "Joker"
+        ]
+      },
+      "oursScore": 10,
+      "theirsScore": 10,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出2 → 2 位",
+      "expectedTopWinShare": 0.8859375,
+      "expectedTopMargin": 11.49765625,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "先抢能拿 7 分的位置",
+      "expectedVoicePrompt": "第1张2放2",
+      "expectedOrderLabels": [
+        "出2 → 2 位",
+        "出10 → 10 位",
+        "出5 → 5 位",
+        "出8 → 8 位",
+        "单换第 2 张（5）",
+        "单换第 3 张（8）",
+        "单换第 1 张（2）",
+        "单换第 4 张（10）"
+      ]
+    },
+    {
+      "name": "new_15_two_blanks_close_tie_behind",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          ".",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          ".",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "3",
+          "9",
+          "5",
+          "7"
+        ],
+        "theirs": [
+          "2",
+          "4",
+          "6",
+          "8"
+        ]
+      },
+      "oursScore": 15,
+      "theirsScore": 20,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出9 → 9 位",
+      "expectedTopWinShare": 0.44921875,
+      "expectedTopMargin": 4.29296875,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "先抢能拿 7 分的位置",
+      "expectedVoicePrompt": "第2张9放9",
+      "expectedOrderLabels": [
+        "出9 → 9 位",
+        "单换第 3 张（5）",
+        "单换第 4 张（7）",
+        "出3 → 3 位",
+        "单换第 2 张（9）",
+        "单换第 1 张（3）"
+      ]
+    },
+    {
+      "name": "new_16_two_blanks_close_tie_2",
+      "reading": {
+        "board": [
+          "A",
+          ".",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          ".",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "8",
+          "4",
+          "5"
+        ],
+        "theirs": [
+          "6",
+          "7",
+          "9",
+          "10"
+        ]
+      },
+      "oursScore": 16,
+      "theirsScore": 18,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出2 → 2 位",
+      "expectedTopWinShare": 0.72265625,
+      "expectedTopMargin": 6.67578125,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": true,
+      "expectedReasonTag": "先抢能拿 7 分的位置",
+      "expectedVoicePrompt": "第1张2放2",
+      "expectedOrderLabels": [
+        "出2 → 2 位",
+        "出8 → 8 位",
+        "单换第 3 张（4）",
+        "单换第 4 张（5）",
+        "单换第 2 张（8）",
+        "单换第 1 张（2）"
+      ]
+    },
+    {
+      "name": "new_17_two_blanks_solid_edge_tie",
+      "reading": {
+        "board": [
+          ".",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "."
+        ],
+        "ours": [
+          "K",
+          "4",
+          "6",
+          "8"
+        ],
+        "theirs": [
+          "A",
+          "3",
+          "7",
+          "9"
+        ]
+      },
+      "oursScore": 17,
+      "theirsScore": 17,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出K → K 位",
+      "expectedTopWinShare": 0.5,
+      "expectedTopMargin": 0,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "稳健拿分控场",
+      "expectedVoicePrompt": "第1张K放K",
+      "expectedOrderLabels": [
+        "出K → K 位",
+        "单换第 2 张（4）",
+        "单换第 3 张（6）",
+        "单换第 4 张（8）",
+        "单换第 1 张（K）"
+      ]
+    },
+    {
+      "name": "new_18_locked_three_cards_single_trade",
+      "reading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          "5",
+          "6",
+          ".",
+          "8",
+          "9",
+          ".",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "3",
+          "7",
+          "10"
+        ],
+        "theirs": [
+          "4",
+          "5",
+          "8",
+          "9"
+        ]
+      },
+      "oursScore": 12,
+      "theirsScore": 14,
+      "lockedIndices": [
+        0,
+        1,
+        2
+      ],
+      "oursTradesLeft": 1,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出10 → 10 位",
+      "expectedTopWinShare": 0.878125,
+      "expectedTopMargin": 10.12734375,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "先抢能拿 7 分的位置",
+      "expectedVoicePrompt": "第4张10放10",
+      "expectedOrderLabels": [
+        "出10 → 10 位",
+        "出7 → 7 位",
+        "单换第 4 张（10）",
+        "出3 → 3 位",
+        "出2 → 2 位"
+      ]
+    },
+    {
+      "name": "new_19_zero_win_prefer_play_over_trade",
+      "reading": {
+        "board": [
+          ".",
+          ".",
+          "3",
+          "4",
+          "5",
+          "*",
+          "7",
+          "8",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "A",
+          "6",
+          "3",
+          "4"
+        ],
+        "theirs": [
+          "2",
+          "2",
+          "5",
+          "7"
+        ]
+      },
+      "oursScore": 5,
+      "theirsScore": 35,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "出A → A 位",
+      "expectedTopWinShare": 0,
+      "expectedTopMargin": -35,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "败局已定 · 直接出牌",
+      "expectedVoicePrompt": "第1张A放A",
+      "expectedOrderLabels": [
+        "出A → A 位",
+        "用 6 换回鬼牌",
+        "单换第 3 张（3）",
+        "单换第 4 张（4）",
+        "单换第 1 张（A）",
+        "单换第 2 张（6）"
+      ]
+    },
+    {
+      "name": "new_20_zero_win_no_play_prefer_tradeAll",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          ".",
+          ".",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "3",
+          "4",
+          "5"
+        ],
+        "theirs": [
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      },
+      "oursScore": 5,
+      "theirsScore": 35,
+      "lockedIndices": [],
+      "oursTradesLeft": 4,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "全部交换并结束回合",
+      "expectedTopWinShare": 0,
+      "expectedTopMargin": -27.893750000000004,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "无牌可出 · 全换结束回合",
+      "expectedVoicePrompt": "全部交换",
+      "expectedOrderLabels": [
+        "全部交换并结束回合",
+        "单换第 1 张（2）",
+        "单换第 2 张（3）",
+        "单换第 3 张（4）",
+        "单换第 4 张（5）"
+      ]
+    },
+    {
+      "name": "new_21_zero_win_locked_must_tradeOne",
+      "reading": {
+        "board": [
+          "A",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          ".",
+          ".",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "3",
+          "4",
+          "5"
+        ],
+        "theirs": [
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      },
+      "oursScore": 5,
+      "theirsScore": 35,
+      "lockedIndices": [
+        0
+      ],
+      "oursTradesLeft": 3,
+      "theirsTradesLeft": 4,
+      "trials": 256,
+      "expectedTopLabel": "单换第 2 张（3）",
+      "expectedTopWinShare": 0,
+      "expectedTopMargin": -29.101562500000004,
+      "expectedIsExact": false,
+      "expectedIsCloseTie": false,
+      "expectedReasonTag": "无牌可出 · 单换过牌",
+      "expectedVoicePrompt": "单换第2张3",
+      "expectedOrderLabels": [
+        "单换第 2 张（3）",
+        "单换第 3 张（4）",
+        "单换第 4 张（5）"
+      ]
+    }
+  ],
+  "stateMachineCases": [
+    {
+      "name": "sm_01_out_of_game_and_conservation_guards",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": false,
+            "ourScore": null,
+            "theirScore": null,
+            "turn": "unknown"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "ignored",
+          "expectedLockedSlots": null,
+          "expectedIsNewMatch": null,
+          "expectedHasWarning": null
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "?",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "ignored",
+          "expectedLockedSlots": null,
+          "expectedIsNewMatch": null,
+          "expectedHasWarning": null
+        },
+        {
+          "reading": {
+            "board": [
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 0,
+            "theirScore": 0,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "ignored",
+          "expectedLockedSlots": null,
+          "expectedIsNewMatch": null,
+          "expectedHasWarning": null
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "A",
+              "A",
+              "A",
+              "A"
+            ],
+            "theirs": [
+              "A",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "ignored",
+          "expectedLockedSlots": null,
+          "expectedIsNewMatch": null,
+          "expectedHasWarning": null
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "Joker",
+              "Joker",
+              "Joker",
+              "Joker"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "ignored",
+          "expectedLockedSlots": null,
+          "expectedIsNewMatch": null,
+          "expectedHasWarning": null
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_02_monotonic_board_rollback_and_joker_reclaim",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [
+            2
+          ],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            2
+          ],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              ".",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "ignored",
+          "expectedLockedSlots": null,
+          "expectedIsNewMatch": null,
+          "expectedHasWarning": null
+        },
+        {
+          "reading": {
+            "board": [
+              "2",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "ignored",
+          "expectedLockedSlots": null,
+          "expectedIsNewMatch": null,
+          "expectedHasWarning": null
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "Q",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Joker",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "theirs"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_03_single_trade_inplace_left_shift_same_rank_patch",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": [
+            0,
+            0.2,
+            0.4,
+            0.6
+          ],
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "5",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 9,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": [
+            0,
+            0.2,
+            0.4,
+            0.6
+          ],
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            1
+          ],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "5",
+              "8",
+              "J",
+              "3"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 8,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": [
+            0,
+            0.2,
+            0.4,
+            0.6
+          ],
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            0,
+            3
+          ],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "5",
+              "8",
+              "J",
+              "3"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 7,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": [
+            0,
+            0.2,
+            0.9,
+            0.6
+          ],
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            0,
+            2,
+            3
+          ],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "5",
+              "8",
+              "J",
+              "3"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 7,
+            "theirScore": 8,
+            "turn": "theirs"
+          },
+          "ourPatches": [
+            0,
+            0.2,
+            0.9,
+            0.6
+          ],
+          "visualLockedSlots": [
+            0,
+            1
+          ],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_04_visual_locks_union_and_turn_reset",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [
+            3
+          ],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            3
+          ],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "5",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 9,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [
+            3
+          ],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            1,
+            3
+          ],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              "2",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "6",
+              "5",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 13,
+            "theirScore": 8,
+            "turn": "theirs"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              "2",
+              "3",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "6",
+              "5",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "9",
+              "8",
+              "Q"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 13,
+            "theirScore": 15,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [
+            2,
+            3
+          ],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            2,
+            3
+          ],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_05_cross_match_reset_board_shrink",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              "2",
+              "3",
+              "*",
+              "5",
+              "6",
+              "7",
+              "8",
+              "9",
+              "10",
+              "J",
+              "Q",
+              "."
+            ],
+            "ours": [
+              "9",
+              "A",
+              "5",
+              "10"
+            ],
+            "theirs": [
+              "3",
+              "2",
+              "Q",
+              "K"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 26,
+            "theirScore": 20,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [
+            2
+          ],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            2
+          ],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              ".",
+              "2",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "A",
+              "5",
+              "9",
+              "10"
+            ],
+            "theirs": [
+              "3",
+              "6",
+              "Q",
+              "K"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 2,
+            "theirScore": 4,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_06_cross_match_reset_scores_reset_and_drop",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "2",
+              "5",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [
+            3
+          ],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            3
+          ],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              ".",
+              "2",
+              ".",
+              ".",
+              "5",
+              ".",
+              ".",
+              ".",
+              "9",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "3",
+              "6",
+              "8",
+              "Q"
+            ],
+            "theirs": [
+              "A",
+              "4",
+              "7",
+              "K"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 0,
+            "theirScore": 0,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              ".",
+              "2",
+              ".",
+              "4",
+              "5",
+              ".",
+              ".",
+              ".",
+              "9",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "3",
+              "6",
+              "8",
+              "Q"
+            ],
+            "theirs": [
+              "A",
+              "4",
+              "7",
+              "K"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 12,
+            "theirScore": 10,
+            "turn": "theirs"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": true
+        },
+        {
+          "reading": {
+            "board": [
+              ".",
+              "2",
+              ".",
+              "4",
+              "5",
+              ".",
+              ".",
+              ".",
+              "9",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "7",
+              "8",
+              "J",
+              "K"
+            ],
+            "theirs": [
+              "A",
+              "2",
+              "3",
+              "4"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 6,
+            "theirScore": 10,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_07_score_delta_warning_and_zero_delta_suppress",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "2",
+              "3",
+              "5",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              "2",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "6",
+              "3",
+              "5",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 14,
+            "theirScore": 8,
+            "turn": "theirs"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              "2",
+              "3",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "6",
+              "3",
+              "5",
+              "J"
+            ],
+            "theirs": [
+              "Q",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 14,
+            "theirScore": 10,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": true
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              "2",
+              "3",
+              "4",
+              "5",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              ".",
+              ".",
+              "."
+            ],
+            "ours": [
+              "6",
+              "3",
+              "K",
+              "J"
+            ],
+            "theirs": [
+              "Q",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 14,
+            "theirScore": 10,
+            "turn": "theirs"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_08_both_scores_changed_not_single_trade",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "6",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 9,
+            "theirScore": 9,
+            "turn": "ours"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        }
+      ]
+    },
+    {
+      "name": "sm_09_small_patch_diff_below_threshold_and_turn_change_to_ours",
+      "steps": [
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 10,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": [
+            0,
+            0.2,
+            0.4,
+            0.6
+          ],
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": true,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 9,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": [
+            0,
+            0.25,
+            0.4,
+            0.6
+          ],
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 8,
+            "theirScore": 8,
+            "turn": "ours"
+          },
+          "ourPatches": [
+            0,
+            0.55,
+            0.4,
+            0.6
+          ],
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [
+            1
+          ],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        },
+        {
+          "reading": {
+            "board": [
+              "A",
+              ".",
+              ".",
+              "4",
+              ".",
+              ".",
+              "7",
+              ".",
+              ".",
+              ".",
+              "J",
+              "*",
+              "K"
+            ],
+            "ours": [
+              "2",
+              "Q",
+              "8",
+              "J"
+            ],
+            "theirs": [
+              "10",
+              "5",
+              "9",
+              "8"
+            ]
+          },
+          "meta": {
+            "inGame": true,
+            "ourScore": 8,
+            "theirScore": 8,
+            "turn": "unknown"
+          },
+          "ourPatches": null,
+          "visualLockedSlots": [],
+          "expectedKind": "committed",
+          "expectedLockedSlots": [],
+          "expectedIsNewMatch": false,
+          "expectedHasWarning": false
+        }
+      ]
+    }
+  ],
+  "constrainedDecodeCases": [
+    {
+      "name": "decode_01_clean_high_confidence",
+      "handProbs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          ".",
+          ".",
+          "7",
+          ".",
+          ".",
+          ".",
+          "J",
+          "*",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "Q",
+          "8",
+          "Joker"
+        ],
+        "theirs": [
+          "10",
+          "5",
+          "9",
+          "8"
+        ]
+      }
+    },
+    {
+      "name": "decode_02_hand_thresholds_and_empty_mask",
+      "handProbs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.48,
+          0,
+          0,
+          0,
+          0,
+          0.52
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0.31,
+          0,
+          0,
+          0,
+          0,
+          0.69,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.07,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.73,
+          0,
+          0,
+          0.2
+        ],
+        [
+          0,
+          0.27,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.73,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0.05,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.46,
+          0,
+          0,
+          0,
+          0.49
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          ".",
+          ".",
+          "7",
+          ".",
+          ".",
+          ".",
+          "J",
+          "*",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "Q",
+          "8",
+          "?"
+        ],
+        "theirs": [
+          "?",
+          "5",
+          "?",
+          "8"
+        ]
+      }
+    },
+    {
+      "name": "decode_03_board_conditional_rescue",
+      "handProbs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0.66,
+          0,
+          0,
+          0.16,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.18
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0.16,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.68,
+          0.16
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0.18,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.14,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.68
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          "3",
+          "4",
+          ".",
+          "*",
+          "7",
+          ".",
+          "9",
+          "10",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "Q",
+          "8",
+          "J"
+        ],
+        "theirs": [
+          "10",
+          "5",
+          "9",
+          "8"
+        ]
+      }
+    },
+    {
+      "name": "decode_04_board_illegal_class_rejects",
+      "handProbs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.3,
+          0,
+          0,
+          0,
+          0.65,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.05
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0.22,
+          0,
+          0,
+          0,
+          0,
+          0.6,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.18,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0.2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.66,
+          0.14
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          "?",
+          ".",
+          "?",
+          "8",
+          "9",
+          "10",
+          "J",
+          "?",
+          "K"
+        ],
+        "ours": [
+          "2",
+          "Q",
+          "8",
+          "J"
+        ],
+        "theirs": [
+          "10",
+          "5",
+          "9",
+          "8"
+        ]
+      }
+    },
+    {
+      "name": "decode_05_conservation_repair_1_round_hand",
+      "handProbs": [
+        [
+          0.73,
+          0,
+          0.02,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.25,
+          0,
+          0
+        ],
+        [
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0.74,
+          0.24,
+          0.02,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.76,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.02,
+          0.22
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          ".",
+          ".",
+          "7",
+          ".",
+          ".",
+          ".",
+          "J",
+          "*",
+          "K"
+        ],
+        "ours": [
+          "A",
+          "A",
+          "8",
+          "9"
+        ],
+        "theirs": [
+          "K",
+          "A",
+          "6",
+          "7"
+        ]
+      }
+    },
+    {
+      "name": "decode_06_conservation_repair_2_rounds_board_to_dot",
+      "handProbs": [
+        [
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0
+        ],
+        [
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0
+        ],
+        [
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0
+        ],
+        [
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0.01,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.75,
+          0.24
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.01,
+          0,
+          0,
+          0,
+          0.77,
+          0.22
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "7",
+          ".",
+          ".",
+          ".",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "Joker",
+          "Joker",
+          "5",
+          "6"
+        ],
+        "theirs": [
+          "Joker",
+          "Joker",
+          "3",
+          "4"
+        ]
+      }
+    },
+    {
+      "name": "decode_07_conservation_repair_skips_saturated_and_low_p2",
+      "handProbs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0.01,
+          0,
+          0,
+          0,
+          0.75,
+          0.24,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0.01,
+          0,
+          0,
+          0,
+          0.8,
+          0,
+          0.19,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0.02,
+          0,
+          0,
+          0,
+          0.76,
+          0,
+          0,
+          0.22,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.9,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.02,
+          0.08
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          "5",
+          ".",
+          "7",
+          ".",
+          ".",
+          ".",
+          "J",
+          "*",
+          "K"
+        ],
+        "ours": [
+          "5",
+          "5",
+          "8",
+          "5"
+        ],
+        "theirs": [
+          "6",
+          "6",
+          "6",
+          "6"
+        ]
+      }
+    },
+    {
+      "name": "decode_08_conservation_unrepairable_passes_through",
+      "handProbs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0.06,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "boardProbs": [
+        [
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.06,
+          0.94
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0,
+          0.06
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0.94,
+          0,
+          0.06
+        ]
+      ],
+      "expectedReading": {
+        "board": [
+          "A",
+          ".",
+          ".",
+          "4",
+          ".",
+          ".",
+          "7",
+          ".",
+          ".",
+          ".",
+          "J",
+          "Q",
+          "K"
+        ],
+        "ours": [
+          "Q",
+          "Q",
+          "5",
+          "6"
+        ],
+        "theirs": [
+          "Q",
+          "Q",
+          "3",
+          "4"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Tooling
+node_modules/
+__pycache__/
+*.pyc
+*.log
+
+# Local secrets and packaged output
+.env
+.env.*
+*.zip
+*.crx
+*.pem

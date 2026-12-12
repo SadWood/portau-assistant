@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "波陶助手",
+    "description": "扩展名称"
+  },
+  "extDescription": {
+    "message": "Warframe 波陶牌局助手：本地离线自动识牌，给出最优出牌建议，打完自动记录复盘。",
+    "description": "扩展描述（不超过 132 字符）"
+  },
+  "actionTitle": {
+    "message": "打开波陶助手",
+    "description": "工具栏图标提示"
+  }
+}

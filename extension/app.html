@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title data-i18n="app.title">Portau Assistant</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1 data-i18n="app.title">Portau Assistant</h1>
+        <span class="subtitle" data-i18n="app.subtitle"></span>
+        <button id="btn-lang" class="btn btn-lang" type="button" data-i18n-title="lang.title"><span data-lang="en">EN</span> / <span data-lang="zh-CN">中</span></button>
+      </div>
+      <div class="controls">
+        <button id="btn-share" class="btn primary" type="button" data-i18n="btn.share"></button>
+        <button id="btn-toggle" class="btn" type="button" data-i18n="btn.pause" disabled></button>
+        <button id="btn-pip" class="btn" type="button" data-i18n="btn.pip"></button>
+        <button id="btn-compact" class="btn" type="button" aria-pressed="false" data-i18n="btn.compact"></button>
+        <button id="btn-save" class="btn" type="button" data-i18n="btn.save"></button>
+        <button id="btn-bind-dir" class="btn hidden" type="button" data-i18n="btn.bindDir" data-i18n-title="btn.bindDirTitle"></button>
+        <div class="switches-group">
+          <label class="switch" data-i18n-title="sw.voiceTitle">
+            <input id="chk-voice" type="checkbox" />
+            <span data-i18n="sw.voice"></span>
+          </label>
+          <label class="switch">
+            <input id="chk-autorecord" type="checkbox" checked />
+            <span data-i18n="sw.autorecord"></span>
+          </label>
+        </div>
+      </div>
+    </header>
+
+    <main id="board-stage" class="board-stage">
+      <div class="stage-topbar">
+        <div id="status-bar" class="status-bar"></div>
+        <button id="btn-stage-compact" class="btn btn-sm stage-compact-btn" type="button" aria-pressed="false" data-i18n="btn.compact" data-i18n-title="btn.compactTitle"></button>
+      </div>
+
+      <section id="hero-card" class="hero-card theme-idle">
+        <div class="hero-accent"></div>
+        <div class="hero-main">
+          <div class="hero-left">
+            <div class="hero-badges">
+              <span id="hero-badge" class="pill pill-accent"></span>
+              <span id="hero-reason" class="pill pill-reason hidden"></span>
+              <span id="hero-tie" class="pill pill-tie hidden" data-i18n="hero.tie"></span>
+              <span id="hero-warning" class="pill pill-warn hidden"></span>
+            </div>
+            <div class="hero-title-row">
+              <h2 id="hero-action" class="hero-action"></h2>
+              <span id="hero-imm" class="pill pill-points hidden"></span>
+            </div>
+            <div id="compact-hand-strip" class="compact-hand-strip" data-i18n-aria="table.oursChipsAria"></div>
+            <p id="hero-sub" class="hero-sub"></p>
+          </div>
+          <div id="hero-win-box" class="hero-win-box hidden">
+            <span class="win-caption" data-i18n="hero.winCaption"></span>
+            <strong id="hero-win-pct" class="win-pct">--%</strong>
+            <div class="win-bar-track"><div id="hero-win-fill" class="win-bar-fill"></div></div>
+          </div>
+        </div>
+        <div id="hero-alts" class="hero-alts hidden"></div>
+      </section>
+
+      <section id="mini-table" class="mini-table">
+        <svg id="arrow-overlay" class="arrow-overlay" aria-hidden="true"></svg>
+
+        <div class="row-band">
+          <div id="opp-score-badge" class="score-badge" tabindex="0" role="button" data-i18n-title="table.scoreOppTitle">
+            <div class="score-label"><span class="turn-dot"></span><span data-i18n="table.opp"></span></div>
+            <div id="opp-score-val" class="score-val">--</div>
+          </div>
+          <div id="opp-cards" class="hand-row opp-row"></div>
+          <div class="score-spacer"></div>
+        </div>
+
+        <div id="board-cards" class="board-row"></div>
+
+        <div class="row-band">
+          <div id="our-score-badge" class="score-badge" tabindex="0" role="button" data-i18n-title="table.scoreOursTitle">
+            <div class="score-label"><span class="turn-dot"></span><span data-i18n="table.our"></span></div>
+            <div id="our-score-val" class="score-val">--</div>
+          </div>
+          <div id="our-cards" class="hand-row our-row"></div>
+          <div class="score-spacer table-hint" data-i18n="table.hint"></div>
+        </div>
+      </section>
+
+      <div id="card-popover" popover="auto" class="card-popover">
+        <div class="card-popover-head">
+          <strong id="card-popover-title"></strong>
+          <button id="card-popover-close" class="btn btn-sm picker-close-btn" type="button" data-i18n="pop.close" data-i18n-aria="pop.closeAria"></button>
+        </div>
+        <div id="card-popover-grid" class="card-popover-grid"></div>
+        <div id="card-popover-foot" class="card-popover-foot hidden">
+          <button id="btn-toggle-slot-lock" class="btn btn-sm picker-lock-btn" type="button"></button>
+        </div>
+      </div>
+    </main>
+
+    <details id="manual-drawer" class="drawer">
+      <summary data-i18n="drawer.summary"></summary>
+      <div class="drawer-body">
+        <div class="manual-grid">
+          <label><span data-i18n="drawer.ourScore"></span> <input id="in-our-score" type="number" min="0" max="84" /></label>
+          <label><span data-i18n="drawer.theirScore"></span> <input id="in-their-score" type="number" min="0" max="84" /></label>
+          <label><span data-i18n="drawer.locked"></span> <input id="in-locked" type="text" data-i18n-placeholder="drawer.lockedPlaceholder" maxlength="4" /></label>
+          <button id="btn-apply" class="btn primary" type="button" data-i18n="drawer.apply"></button>
+        </div>
+        <div class="manual-cards">
+          <div class="manual-row">
+            <span data-i18n="drawer.ours"></span>
+            <div id="pick-ours" class="pick-group"></div>
+          </div>
+          <div class="manual-row">
+            <span data-i18n="drawer.theirs"></span>
+            <div id="pick-theirs" class="pick-group"></div>
+          </div>
+          <div class="manual-row">
+            <span data-i18n="drawer.board"></span>
+            <div id="pick-board" class="pick-board"></div>
+          </div>
+        </div>
+        <div class="records-section">
+          <div class="records-head">
+            <strong id="records-heading" data-i18n="records.heading"></strong>
+            <button id="btn-clear-records" class="btn btn-sm" type="button" data-i18n="records.clear"></button>
+          </div>
+          <div id="records-list" class="records-list"></div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <video id="capture-video" autoplay playsinline muted class="hidden-media"></video>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

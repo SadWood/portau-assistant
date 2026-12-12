@@ -1,0 +1,470 @@
+import { RANKS, cardPatchL1Diff } from "./geometry.js";
+import { CONTRACT_LANG, msg, resolve, slotName, t } from "./i18n.js";
+
+export function slotPoints(board, index) {
+  let left = index - 1;
+  while (left >= 0 && (board[left] === "." || board[left] === "?")) {
+    if (board[left] === "?") return null;
+    left--;
+  }
+  let right = index + 1;
+  while (right < 13 && (board[right] === "." || board[right] === "?")) {
+    if (board[right] === "?") return null;
+    right++;
+  }
+  if (left < 0 || right >= 13) return 2;
+  return (index - left === right - index) ? 7 : 4;
+}
+
+export function canScoreReading(reading) {
+  return reading
+    && reading.board.length === 13
+    && reading.ours.length === 4
+    && !reading.ours.includes("?")
+    && !reading.board.includes("?")
+    && reading.board.some((c) => c !== ".");
+}
+
+/**
+ * Returns null when the reading is a legal 56-card layout, otherwise a message spec ({key, params})
+ * that the UI renders in the player's language (see i18n.resolve).
+ */
+export function validateConservationIssue(reading) {
+  if (!reading || reading.board.length !== 13 || reading.ours.length !== 4 || reading.theirs.length !== 4) {
+    return msg("cons.count");
+  }
+  if (reading.board.includes("?") || reading.ours.includes("?") || reading.theirs.includes("?")) {
+    return msg("cons.unknown");
+  }
+  if (!reading.board.some((c) => c !== ".")) {
+    return msg("cons.emptyBoard");
+  }
+
+  const rankCounts = new Map();
+  let jokerCount = 0;
+
+  for (let i = 0; i < 13; i++) {
+    const cell = reading.board[i];
+    if (cell === ".") continue;
+    if (cell === "*") {
+      jokerCount++;
+    } else if (cell === RANKS[i]) {
+      rankCounts.set(cell, (rankCounts.get(cell) ?? 0) + 1);
+    } else {
+      return msg("cons.illegalRank", { rank: RANKS[i], cell });
+    }
+  }
+
+  for (const card of [...reading.ours, ...reading.theirs]) {
+    if (card === "Joker") {
+      jokerCount++;
+    } else if (RANKS.includes(card)) {
+      rankCounts.set(card, (rankCounts.get(card) ?? 0) + 1);
+    } else {
+      return msg("cons.illegalHand", { card });
+    }
+  }
+
+  for (const [rank, count] of rankCounts.entries()) {
+    if (count > 4) return msg("cons.rankMax", { rank, count });
+  }
+  if (jokerCount > 4) {
+    return msg("cons.jokerMax", { count: jokerCount });
+  }
+  return null;
+}
+
+/** Text form of validateConservationIssue(); defaults to CONTRACT_LANG so callers/tests get stable strings. */
+export function validateConservation(reading, lang = CONTRACT_LANG) {
+  const issue = validateConservationIssue(reading);
+  return issue ? resolve(issue, lang) : null;
+}
+
+export function hasKnownConflict(frames) {
+  if (!frames.length) return false;
+  const flat = frames.map((r) => [...r.board, ...r.ours, ...r.theirs]);
+  const n = flat[0].length;
+  for (let i = 0; i < n; i++) {
+    const known = new Set();
+    for (const row of flat) {
+      if (row[i] !== "?") known.add(row[i]);
+    }
+    if (known.size > 1) return true;
+  }
+  return false;
+}
+
+export function describeWaitSlots(frames, lang = CONTRACT_LANG) {
+  if (!frames.length) return { conflicts: [], unknowns: [], summary: "" };
+  const flat = frames.map((r) => [...r.board, ...r.ours, ...r.theirs]);
+  const fused = fuseReadings(frames);
+  const fusedFlat = [...fused.board, ...fused.ours, ...fused.theirs];
+  const conflicts = [];
+  const unknowns = [];
+
+  for (let i = 0; i < 21; i++) {
+    const known = [];
+    for (const row of flat) {
+      if (row[i] !== "?" && !known.includes(row[i])) known.push(row[i]);
+    }
+    if (known.length > 1) {
+      conflicts.push(`${slotName(i, lang)}(${known.join("/")})`);
+    } else if (fusedFlat[i] === "?") {
+      unknowns.push(slotName(i, lang));
+    }
+  }
+
+  const primary = conflicts.length > 0 ? conflicts : unknowns;
+  const sep = t("list.sep", {}, lang);
+  const summary = primary.length > 3
+    ? t("list.more", { list: primary.slice(0, 3).join(sep), n: primary.length }, lang)
+    : primary.join(sep);
+  return { conflicts, unknowns, summary };
+}
+
+export function fuseReadings(frames) {
+  const flat = frames.map((r) => [...r.board, ...r.ours, ...r.theirs]);
+  const out = [];
+  const n = flat[0].length;
+  for (let i = 0; i < n; i++) {
+    const vals = flat.map((r) => r[i]);
+    const known = vals.filter((v) => v !== "?");
+    if (known.length === 0 || new Set(known).size !== 1) {
+      out.push("?");
+      continue;
+    }
+    const tally = new Map();
+    for (const v of known) tally.set(v, (tally.get(v) ?? 0) + 1);
+    const maxCount = Math.max(...tally.values());
+    if (maxCount >= Math.floor(frames.length / 2) + 1) {
+      out.push(known[0]);
+    } else {
+      out.push("?");
+    }
+  }
+  return {
+    board: out.slice(0, 13),
+    ours: out.slice(13, 17),
+    theirs: out.slice(17, 21),
+  };
+}
+
+export function fuseVisualLockedSlots(frames) {
+  if (!frames.length) return new Set();
+  if (frames.length === 1) return new Set(frames[0]);
+  const nonEmpty = frames.filter((s) => s.size > 0);
+  if (nonEmpty.length < 2) return new Set();
+  const sig0 = [...nonEmpty[0]].sort().join(",");
+  for (let i = 1; i < nonEmpty.length; i++) {
+    if ([...nonEmpty[i]].sort().join(",") !== sig0) return new Set();
+  }
+  return new Set(nonEmpty[0]);
+}
+
+export function fuseMetaReadings(metas) {
+  if (!metas.length) {
+    return { inGame: false, ourScore: null, theirScore: null, turn: "unknown", settlement: null };
+  }
+  const inGameCount = metas.filter((m) => m.inGame).length;
+  const inGame = inGameCount >= Math.floor(metas.length / 2) + 1;
+  const minReq = metas.length >= 2 ? 2 : 1;
+
+  const stableInt = (vals) => {
+    const known = vals.filter((v) => v !== null && v !== undefined);
+    if (known.length < minReq) return null;
+    const first = known[0];
+    return known.every((v) => v === first) ? first : null;
+  };
+
+  const stableTurn = (vals) => {
+    const known = vals.filter((t) => t && t !== "unknown");
+    if (known.length < minReq) return "unknown";
+    const first = known[0];
+    return known.every((t) => t === first) ? first : "unknown";
+  };
+
+  const stableSettlement = (vals) => {
+    const known = vals.filter((s) => s !== null && s !== undefined);
+    if (!known.length) return null;
+    if (vals.length === 1) return known[0];
+    if (known.length < 2) return null;
+    const first = known[0];
+    const consistent = known.every(
+      (s) => s.outcome === first.outcome && s.ourScore === first.ourScore && s.theirScore === first.theirScore
+    );
+    if (!consistent) return null;
+    for (let i = known.length - 1; i >= 0; i--) {
+      if (known[i].opponentName) return known[i];
+    }
+    return first;
+  };
+
+  return {
+    inGame,
+    ourScore: stableInt(metas.map((m) => m.ourScore)),
+    theirScore: stableInt(metas.map((m) => m.theirScore)),
+    turn: stableTurn(metas.map((m) => m.turn)),
+    settlement: inGame ? null : stableSettlement(metas.map((m) => m.settlement ?? null)),
+  };
+}
+
+export function followDecision(frames, previous) {
+  if (frames.length < 3 || hasKnownConflict(frames)) return "wait";
+  const read = fuseReadings(frames);
+  if (!canScoreReading(read) || read.theirs.includes("?")) return "wait";
+  if (
+    previous &&
+    previous.ours.every((v, i) => v === read.ours[i]) &&
+    previous.theirs.every((v, i) => v === read.theirs[i]) &&
+    previous.board.every((v, i) => v === read.board[i])
+  ) {
+    return "unchanged";
+  }
+  return "update";
+}
+
+export function recoverSameMatchBoardRanks(reading, boardEmptyProbs, boardJokerProbs, prevSnapshot, meta) {
+  if (
+    !prevSnapshot?.reading?.board ||
+    prevSnapshot.reading.board.length !== 13 ||
+    !meta?.inGame ||
+    !reading?.board ||
+    reading.board.length !== 13 ||
+    !reading.board.includes("?")
+  ) {
+    return reading;
+  }
+
+  const scoresReset =
+    meta.ourScore === 0 &&
+    meta.theirScore === 0 &&
+    ((prevSnapshot.ourScore ?? 0) > 0 || (prevSnapshot.theirScore ?? 0) > 0);
+  if (scoresReset) return reading;
+
+  const scoresShrankSharply =
+    (prevSnapshot.ourScore != null && meta.ourScore != null && prevSnapshot.ourScore - meta.ourScore >= 5) ||
+    (prevSnapshot.theirScore != null && meta.theirScore != null && prevSnapshot.theirScore - meta.theirScore >= 5);
+  if (scoresShrankSharply) return reading;
+
+  for (let s = 0; s < 13; s++) {
+    if (prevSnapshot.reading.board[s] !== ".") {
+      if (reading.board[s] === "." || (boardEmptyProbs?.[s] ?? 1) >= 0.35) {
+        return reading;
+      }
+    }
+  }
+
+  const prevFilled = prevSnapshot.reading.board.filter((c) => c !== ".").length;
+  const currKnownFilled = reading.board.filter((c) => c !== "." && c !== "?").length;
+  if (currKnownFilled < Math.max(1, prevFilled - 2)) {
+    return reading;
+  }
+
+  const counts = new Map();
+  for (const c of [...reading.board, ...(reading.ours ?? []), ...(reading.theirs ?? [])]) {
+    if (c !== "." && c !== "?" && c !== "*" && c !== "Joker") {
+      counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+  }
+
+  let changed = false;
+  const nextBoard = reading.board.slice();
+  for (let s = 0; s < 13; s++) {
+    if (nextBoard[s] !== "?") continue;
+    const rank = RANKS[s];
+    if (
+      prevSnapshot.reading.board[s] === rank &&
+      (boardEmptyProbs?.[s] ?? 1) < 0.30 &&
+      (boardJokerProbs?.[s] ?? 1) < 0.40 &&
+      (counts.get(rank) ?? 0) < 4
+    ) {
+      nextBoard[s] = rank;
+      counts.set(rank, (counts.get(rank) ?? 0) + 1);
+      changed = true;
+    }
+  }
+
+  return changed ? { ...reading, board: nextBoard } : reading;
+}
+
+/** `reason` stays plain text in CONTRACT_LANG for logs/tests; `reasonSpec` is what the UI renders. */
+function ignored(reasonSpec) {
+  return { kind: "ignored", reason: resolve(reasonSpec, CONTRACT_LANG), reasonSpec };
+}
+
+export class MatchStateMachine {
+  constructor() {
+    this.resetMatch();
+  }
+
+  resetMatch() {
+    this.lastCommitted = null;
+    this.lockedSlots = new Set();
+    this.oursTradesThisTurn = 0;
+    this.oursTradesThisMatch = 0;
+    this.lastWarning = null;
+    this.lastWarningSpec = null;
+  }
+
+  setManualLockedSlots(slots) {
+    this.lockedSlots = new Set(slots);
+  }
+
+  step(reading, meta, ourPatches = [], visualLockedSlots = new Set()) {
+    if (!meta.inGame) {
+      return ignored(msg("sm.notInGame"));
+    }
+    const consIssue = validateConservationIssue(reading);
+    if (consIssue) {
+      return ignored(msg("sm.consFailed", { err: consIssue }));
+    }
+
+    const currBoardFilled = reading.board.filter((c) => c !== ".").length;
+    let prev = this.lastCommitted;
+    let isNewMatch = prev === null;
+
+    if (prev) {
+      const prevBoardFilled = prev.reading.board.filter((c) => c !== ".").length;
+      const boardShrankSharply = prevBoardFilled - currBoardFilled >= 3;
+      const scoresReset =
+        meta.ourScore === 0 &&
+        meta.theirScore === 0 &&
+        ((prev.ourScore ?? 0) > 0 || (prev.theirScore ?? 0) > 0);
+      const scoresShrankSharply =
+        (prev.ourScore !== null && meta.ourScore !== null && prev.ourScore - meta.ourScore >= 5) ||
+        (prev.theirScore !== null && meta.theirScore !== null && prev.theirScore - meta.theirScore >= 5);
+      if ((currBoardFilled <= 2 && prevBoardFilled >= 4) || boardShrankSharply || scoresReset || scoresShrankSharply) {
+        this.resetMatch();
+        prev = null;
+        isNewMatch = true;
+      }
+    }
+
+    let warning = null;
+    let warningSpec = null;
+    if (prev) {
+      const addedSlots = [];
+      for (let i = 0; i < 13; i++) {
+        const oldCell = prev.reading.board[i];
+        const newCell = reading.board[i];
+        if (oldCell === newCell) continue;
+        if (oldCell === ".") {
+          addedSlots.push(i);
+        } else if (oldCell === "*" && newCell === RANKS[i]) {
+          // legal Joker reclaim
+        } else {
+          return ignored(msg("sm.illegalRollback", { rank: RANKS[i], old: oldCell, new: newCell }));
+        }
+      }
+
+      const boardChanged = reading.board.some((v, i) => v !== prev.reading.board[i]);
+      const turnChangedToOurs = prev.turn !== "ours" && meta.turn === "ours";
+      const turnLeftOurs = meta.turn !== "ours";
+
+      if (boardChanged || turnChangedToOurs || turnLeftOurs) {
+        this.lockedSlots = new Set();
+        this.oursTradesThisTurn = 0;
+      } else if (
+        prev.turn === "ours" &&
+        meta.turn === "ours" &&
+        prev.ourScore !== null &&
+        meta.ourScore !== null &&
+        meta.ourScore === prev.ourScore - 1 &&
+        (prev.theirScore === null || meta.theirScore === null || prev.theirScore === meta.theirScore)
+      ) {
+        const inferred = this._inferTradeLockedSlots(prev.reading.ours, reading.ours, this.lockedSlots, prev.ourPatches, ourPatches);
+        if (inferred) {
+          this.lockedSlots = inferred;
+          this.oursTradesThisTurn++;
+          this.oursTradesThisMatch++;
+        }
+      }
+
+      if (meta.turn === "ours" && visualLockedSlots.size > 0) {
+        for (const s of visualLockedSlots) this.lockedSlots.add(s);
+      }
+
+      if (
+        addedSlots.length === 1 &&
+        prev.ourScore !== null &&
+        meta.ourScore !== null &&
+        prev.theirScore !== null &&
+        meta.theirScore !== null
+      ) {
+        const slot = addedSlots[0];
+        const pts = slotPoints(prev.reading.board, slot);
+        const dOur = meta.ourScore - prev.ourScore;
+        const dTheir = meta.theirScore - prev.theirScore;
+        if (pts !== null && dOur !== pts && dTheir !== pts && !(dOur === 0 && dTheir === 0)) {
+          warningSpec = msg("sm.scoreMismatch", {
+            rank: RANKS[slot],
+            pts,
+            dOur: dOur >= 0 ? "+" + dOur : dOur,
+            dTheir: dTheir >= 0 ? "+" + dTheir : dTheir,
+          });
+          warning = resolve(warningSpec, CONTRACT_LANG);
+        }
+      }
+    } else if (meta.turn === "ours" && visualLockedSlots.size > 0) {
+      for (const s of visualLockedSlots) this.lockedSlots.add(s);
+    }
+
+    this.lastWarning = warning;
+    this.lastWarningSpec = warningSpec;
+    this.lastCommitted = {
+      reading,
+      ourScore: meta.ourScore,
+      theirScore: meta.theirScore,
+      turn: meta.turn,
+      ourPatches,
+    };
+    return {
+      kind: "committed",
+      lockedSlots: new Set(this.lockedSlots),
+      warning,
+      warningSpec,
+      isNewMatch,
+    };
+  }
+
+  _inferTradeLockedSlots(prevHand, currHand, prevLocked, prevPatches, currPatches) {
+    if (prevHand.length !== 4 || currHand.length !== 4) return null;
+    const diffs = [];
+    for (let i = 0; i < 4; i++) if (prevHand[i] !== currHand[i]) diffs.push(i);
+
+    if (diffs.length === 1) {
+      const next = new Set(prevLocked);
+      next.add(diffs[0]);
+      return next;
+    }
+
+    if (diffs.length > 0) {
+      for (let j = 0; j < 4; j++) {
+        const shifted = prevHand.filter((_, idx) => idx !== j);
+        if (shifted.every((v, idx) => currHand[idx] === v)) {
+          const next = new Set();
+          for (const idx of prevLocked) {
+            if (idx < j) next.add(idx);
+            else if (idx > j) next.add(idx - 1);
+          }
+          next.add(3);
+          return next;
+        }
+      }
+    }
+
+    if (diffs.length === 0 && prevPatches.length === 4 && currPatches.length === 4) {
+      let bestIdx = -1, bestDiff = 0.08;
+      for (let i = 0; i < 4; i++) {
+        const d = cardPatchL1Diff(prevPatches[i], currPatches[i]);
+        if (d > bestDiff) { bestDiff = d; bestIdx = i; }
+      }
+      if (bestIdx >= 0) {
+        const next = new Set(prevLocked);
+        next.add(bestIdx);
+        return next;
+      }
+    }
+    return null;
+  }
+}

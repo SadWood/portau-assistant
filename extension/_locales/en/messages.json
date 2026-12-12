@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "Portau Assistant",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Offline helper for Warframe's Portau card game: reads the cards on screen, suggests the best move, and saves each match for review.",
+    "description": "Extension description (max 132 characters)"
+  },
+  "actionTitle": {
+    "message": "Open Portau Assistant",
+    "description": "Toolbar icon tooltip"
+  }
+}

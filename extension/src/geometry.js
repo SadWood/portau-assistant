@@ -1,0 +1,425 @@
+export const RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+export const PATCH_W = 64;
+export const PATCH_H = 80;
+export const PATCH_STRIDE = PATCH_W * PATCH_H;
+export const PATCH_FLOATS = 3 * PATCH_STRIDE;
+
+export const DIGIT_W = 16;
+export const DIGIT_H = 24;
+export const TEXT_W = 64;
+export const TEXT_H = 24;
+
+const WARM_BOARD_X = [137, 280, 417, 556, 697, 831, 973, 1111, 1251, 1389, 1528, 1666, 1806];
+const WARM_BOARD_S = [-31, -26, -23, -15, -10, -5, -1, 4, 10, 20, 25, 28, 31];
+
+export const SHARED_HAND_QUADS = [
+  [733, 297, 838, 297, 720, 407, 826, 407],
+  [892, 297, 997, 297, 886, 407, 993, 407],
+  [1052, 297, 1158, 297, 1052, 407, 1163, 407],
+  [1213, 296, 1318, 296, 1225, 407, 1333, 407],
+  [672, 883, 845, 860, 681, 1100, 851, 1082],
+  [851, 857, 1019, 852, 858, 1080, 1024, 1073],
+  [1028, 855, 1198, 860, 1027, 1077, 1194, 1080],
+  [1203, 862, 1376, 881, 1188, 1078, 1364, 1104],
+];
+
+export const THEIR_HAND_QUADS = SHARED_HAND_QUADS.slice(0, 4);
+export const BOARD_QUADS = Array.from({ length: 13 }, (_, i) => {
+  const x = WARM_BOARD_X[i] - 3;
+  const s = WARM_BOARD_S[i];
+  return [x, 539, x + 104, 539, x + s, 659, x + s + 104, 659];
+});
+
+function ourCardQuadAt(cx) {
+  const d = (cx - 1024) / 175;
+  const halfW = 85;
+  const hCard = 219;
+  const yTop = 854 + 9 * d * d;
+  const dyLR = 11 * d;
+  const dxTB = -10 * d;
+  const l = cx - halfW;
+  const r = cx + halfW;
+  const t = yTop - dyLR * 0.5;
+  const tr = yTop + dyLR * 0.5;
+  return [l, t, r, tr, l + dxTB, t + hCard, r + dxTB, tr + hCard];
+}
+
+export function ourHandQuads(lockedRightCount) {
+  switch (lockedRightCount) {
+    case 1: return [719, 892, 1065, 1326].map(ourCardQuadAt);
+    case 2: return [719, 892, 1153, 1326].map(ourCardQuadAt);
+    case 3: return [719, 980, 1153, 1326].map(ourCardQuadAt);
+    default: return SHARED_HAND_QUADS.slice(4, 8);
+  }
+}
+
+export function detectViewport(rgba, w, h) {
+  let topBar = 0;
+  const xStart = Math.floor(w / 4);
+  const xEnd = Math.floor((3 * w) / 4);
+  const scanH = Math.min(140, Math.floor(h / 4));
+  let consec = 0;
+
+  for (let y = 0; y < scanH; y++) {
+    let bright = 0;
+    let samples = 0;
+    for (let x = xStart; x < xEnd; x += 8) {
+      const idx = (y * w + x) * 4;
+      const r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
+      const lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      if (lo > 180 && hi - lo < 40) bright++;
+      samples++;
+    }
+    if (samples > 0 && bright / samples > 0.65) {
+      consec++;
+      topBar = y + 1;
+    } else if (consec >= 10) {
+      break;
+    } else if (y > 16) {
+      topBar = 0;
+      break;
+    }
+  }
+  if (topBar < 12) topBar = 0;
+
+  let minY = topBar;
+  let maxY = h - 1;
+  let minX = 0;
+  let maxX = w - 1;
+
+  const rowIsBlack = (y) => {
+    let dark = 0, total = 0;
+    for (let x = Math.floor(w / 8); x < Math.floor((7 * w) / 8); x += 16) {
+      const idx = (y * w + x) * 4;
+      if (Math.max(rgba[idx], rgba[idx + 1], rgba[idx + 2]) < 16) dark++;
+      total++;
+    }
+    return total > 0 && dark / total > 0.92;
+  };
+
+  const colIsBlack = (x) => {
+    let dark = 0, total = 0;
+    const span = maxY - minY;
+    for (let y = minY + Math.floor(span / 8); y < maxY - Math.floor(span / 8); y += 16) {
+      const idx = (y * w + x) * 4;
+      if (Math.max(rgba[idx], rgba[idx + 1], rgba[idx + 2]) < 16) dark++;
+      total++;
+    }
+    return total > 0 && dark / total > 0.92;
+  };
+
+  const maxTrimY = Math.floor((h - topBar) / 4);
+  while (minY < topBar + maxTrimY && rowIsBlack(minY)) minY++;
+  while (maxY > h - 1 - maxTrimY && maxY > minY && rowIsBlack(maxY)) maxY--;
+  const maxTrimX = Math.floor(w / 4);
+  while (minX < maxTrimX && colIsBlack(minX)) minX++;
+  while (maxX > w - 1 - maxTrimX && maxX > minX && colIsBlack(maxX)) maxX--;
+
+  const cw = Math.max(1, maxX - minX + 1);
+  const ch = Math.max(1, maxY - minY + 1);
+  let vx = minX;
+  let vy = minY;
+  let vw = cw;
+  let vh = ch;
+
+  if (cw > (ch * 16) / 9 + 2) {
+    vw = (ch * 16) / 9;
+    vx += (cw - vw) * 0.5;
+  } else if (ch > (cw * 9) / 16 + 2) {
+    vh = (cw * 9) / 16;
+    vy += (ch - vh) * 0.5;
+  }
+  return { x: vx, y: vy, w: vw, h: vh };
+}
+
+export function gamePoint(vp, x2048, y1192) {
+  return [vp.x + (x2048 / 2048) * vp.w, vp.y + ((y1192 - 40) / 1152) * vp.h];
+}
+
+export function extractQuadBilinear(rgba, w, h, vp, quad, dx = 0, dy = 0, out = null) {
+  const buf = out ?? new Float32Array(PATCH_FLOATS);
+  const [l, t, r, tr, bl, bot, br, rb] = quad;
+  const inv255 = 1 / 255;
+  const maxX = w - 1;
+  const maxY = h - 1;
+  const c1 = PATCH_STRIDE;
+  const c2 = 2 * PATCH_STRIDE;
+
+  for (let row = 0; row < PATCH_H; row++) {
+    const v = (row + 0.5) / PATCH_H;
+    const xL = l + (bl - l) * v;
+    const xR = r + (br - r) * v;
+    const yL = t + (bot - t) * v;
+    const yR = tr + (rb - tr) * v;
+    const rowOff = row * PATCH_W;
+
+    for (let col = 0; col < PATCH_W; col++) {
+      const u = (col + 0.5) / PATCH_W;
+      const x2048 = xL + (xR - xL) * u + dx;
+      const y1192 = yL + (yR - yL) * u + dy;
+      let px = vp.x + (x2048 / 2048) * vp.w;
+      let py = vp.y + ((y1192 - 40) / 1152) * vp.h;
+      if (px < 0) px = 0;
+      else if (px > maxX) px = maxX;
+      if (py < 0) py = 0;
+      else if (py > maxY) py = maxY;
+
+      const x0 = px | 0;
+      const y0 = py | 0;
+      const x1 = x0 < maxX ? x0 + 1 : maxX;
+      const y1 = y0 < maxY ? y0 + 1 : maxY;
+      const fx = px - x0;
+      const fy = py - y0;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+
+      const i00 = (y0 * w + x0) * 4;
+      const i10 = (y0 * w + x1) * 4;
+      const i01 = (y1 * w + x0) * 4;
+      const i11 = (y1 * w + x1) * 4;
+
+      const idx = rowOff + col;
+      buf[idx] = (rgba[i00] * w00 + rgba[i10] * w10 + rgba[i01] * w01 + rgba[i11] * w11) * inv255;
+      buf[c1 + idx] = (rgba[i00 + 1] * w00 + rgba[i10 + 1] * w10 + rgba[i01 + 1] * w01 + rgba[i11 + 1] * w11) * inv255;
+      buf[c2 + idx] = (rgba[i00 + 2] * w00 + rgba[i10 + 2] * w10 + rgba[i01 + 2] * w01 + rgba[i11 + 2] * w11) * inv255;
+    }
+  }
+  return buf;
+}
+
+export function detectOurHandLockedCount(rgba, w, h, vp) {
+  const paperRatio = (x0, x1) => {
+    let hits = 0, total = 0;
+    for (let y = 880; y <= 1070; y += 8) {
+      for (let x = x0; x <= x1; x += 4) {
+        const [px, py] = gamePoint(vp, x, y);
+        const ix = Math.max(0, Math.min(w - 1, Math.round(px)));
+        const iy = Math.max(0, Math.min(h - 1, Math.round(py)));
+        const off = (iy * w + ix) * 4;
+        const r = rgba[off] / 255, g = rgba[off + 1] / 255, b = rgba[off + 2] / 255;
+        const lum = (r + g + b) / 3;
+        const sat = Math.max(r, g, b) - Math.min(r, g, b);
+        if (lum > 0.52 && sat < 0.38) hits++;
+        total++;
+      }
+    }
+    return total > 0 ? hits / total : 0;
+  };
+
+  const leftWing = paperRatio(635, 668);
+  const rightWing = paperRatio(1380, 1412);
+  if (Math.min(leftWing, rightWing) < 0.35) return 0;
+
+  const gaps = [
+    { k: 1, score: paperRatio(1162, 1226) },
+    { k: 2, score: paperRatio(989, 1053) },
+    { k: 3, score: paperRatio(816, 880) },
+  ].sort((a, b) => a.score - b.score);
+
+  if (gaps[0].score <= 0.35 && gaps[1].score >= 0.45 && gaps[2].score >= 0.45) {
+    return gaps[0].k;
+  }
+  return 0;
+}
+
+export function cardPatchL1Diff(a, b) {
+  if (!a || !b || a.length !== b.length || a.length === 0) return 1.0;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) {
+    sum += Math.abs(a[i] - b[i]);
+  }
+  return sum / a.length;
+}
+
+export function cardPatchChanged(a, b, l1Thresh = 0.012, strongThresh = 0.15, strongMinCount = 24) {
+  if (!a || !b || a.length !== b.length || a.length === 0) return true;
+  let sum = 0;
+  let strong = 0;
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs(a[i] - b[i]);
+    sum += d;
+    if (d > strongThresh) strong++;
+  }
+  return (sum / a.length) > l1Thresh || strong >= strongMinCount;
+}
+
+export function cyanGlowEnergy(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
+  const [x0, y0] = gamePoint(vp, x2048, y1192);
+  const [x1, y1] = gamePoint(vp, x2048 + w2048, y1192 + h1192);
+  const ix0 = Math.max(0, Math.round(x0)), ix1 = Math.min(w - 1, Math.round(x1));
+  const iy0 = Math.max(0, Math.round(y0)), iy1 = Math.min(h - 1, Math.round(y1));
+  if (ix1 <= ix0 || iy1 <= iy0) return 0;
+  let sum = 0, count = 0;
+  for (let y = iy0; y <= iy1; y += 2) {
+    for (let x = ix0; x <= ix1; x += 2) {
+      const off = (y * w + x) * 4;
+      const r = rgba[off] / 255, g = rgba[off + 1] / 255, b = rgba[off + 2] / 255;
+      const cyan = (g + b) * 0.5 - r;
+      if (cyan > 0.14 && Math.max(g, b) > 0.35) sum += cyan;
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : 0;
+}
+
+export function cropScoreGray(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
+  const px0 = Math.max(0, Math.round(vp.x + (x2048 / 2048) * vp.w));
+  const py0 = Math.max(0, Math.round(vp.y + ((y1192 - 40) / 1152) * vp.h));
+  const px1 = Math.min(w, Math.round(vp.x + ((x2048 + w2048) / 2048) * vp.w));
+  const py1 = Math.min(h, Math.round(vp.y + ((y1192 + h1192 - 40) / 1152) * vp.h));
+  const cw = Math.max(0, px1 - px0);
+  const ch = Math.max(0, py1 - py0);
+  const luma = new Float32Array(cw * ch);
+  for (let row = 0; row < ch; row++) {
+    const sy = py0 + row;
+    for (let col = 0; col < cw; col++) {
+      const off = (sy * w + (px0 + col)) * 4;
+      luma[row * cw + col] = (0.299 * rgba[off] + 0.587 * rgba[off + 1] + 0.114 * rgba[off + 2]) / 255;
+    }
+  }
+  return { luma, width: cw, height: ch };
+}
+
+function resizeGrayBox(luma, W, xa, xb, ya, yb, targetW, targetH, padX, padY) {
+  const bw = xb - xa;
+  const bh = yb - ya;
+  const canvas = new Float32Array(targetH * targetW);
+  if (bw <= 0 || bh <= 0) return canvas;
+  const innerW = targetW - padX;
+  const innerH = targetH - padY;
+  const scale = Math.min(innerW / bw, innerH / bh);
+  const nw = Math.max(1, Math.min(innerW, Math.round(bw * scale)));
+  const nh = Math.max(1, Math.min(innerH, Math.round(bh * scale)));
+  const ox = Math.floor((targetW - nw) / 2);
+  const oy = Math.floor((targetH - nh) / 2);
+
+  for (let row = 0; row < nh; row++) {
+    const sy = Math.max(0, Math.min(bh - 1, ((row + 0.5) / nh) * bh - 0.5));
+    const y0 = sy | 0;
+    const y1 = y0 < bh - 1 ? y0 + 1 : y0;
+    const fy = sy - y0;
+    for (let col = 0; col < nw; col++) {
+      const sx = Math.max(0, Math.min(bw - 1, ((col + 0.5) / nw) * bw - 0.5));
+      const x0 = sx | 0;
+      const x1 = x0 < bw - 1 ? x0 + 1 : x0;
+      const fx = sx - x0;
+      const v00 = luma[(ya + y0) * W + (xa + x0)];
+      const v10 = luma[(ya + y0) * W + (xa + x1)];
+      const v01 = luma[(ya + y1) * W + (xa + x0)];
+      const v11 = luma[(ya + y1) * W + (xa + x1)];
+      canvas[(oy + row) * targetW + (ox + col)] =
+        v00 * (1 - fx) * (1 - fy) + v10 * fx * (1 - fy) + v01 * (1 - fx) * fy + v11 * fx * fy;
+    }
+  }
+
+  const sorted = Float32Array.from(canvas).sort();
+  const lo = sorted[Math.floor(sorted.length * 0.25)];
+  const hi = sorted[sorted.length - 1];
+  if (hi - lo > 0.12) {
+    const inv = 1 / (hi - lo);
+    for (let i = 0; i < canvas.length; i++) {
+      let val = (canvas[i] - lo) * inv;
+      if (val < 0) val = 0;
+      else if (val > 1) val = 1;
+      canvas[i] = val;
+    }
+  }
+  return canvas;
+}
+
+export function resizeDigitBox(luma, W, xa, xb, ya, yb) {
+  return resizeGrayBox(luma, W, xa, xb, ya, yb, DIGIT_W, DIGIT_H, 2, 4);
+}
+
+export function resizeTextBox(luma, W, xa, xb, ya, yb) {
+  return resizeGrayBox(luma, W, xa, xb, ya, yb, TEXT_W, TEXT_H, 4, 4);
+}
+
+export function cropTextPatch64x24(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
+  const { luma, width, height } = cropScoreGray(rgba, w, h, vp, x2048, y1192, w2048, h1192);
+  return resizeTextBox(luma, width, 0, width, 0, height);
+}
+
+export function extractScoreDigitSegments({ luma, width: W, height: H }, relThresh = 0.60, minAbsThresh = 0.50) {
+  if (H < 10 || W < 20) return { digitSegments: [], hasFen: false, allCandidates: [] };
+  const yTop = Math.floor(H * 0.22);
+  const yBot = Math.floor(H * 0.70);
+  let mx = 0;
+  for (let y = yTop; y < yBot; y++) {
+    const rowOff = y * W;
+    for (let x = 0; x < W; x++) {
+      const v = luma[rowOff + x];
+      if (v > mx) mx = v;
+    }
+  }
+  if (mx < minAbsThresh) return { digitSegments: [], hasFen: false, allCandidates: [] };
+  const thresh = Math.max(minAbsThresh, mx * relThresh);
+
+  const colHas = new Uint8Array(W);
+  for (let x = 0; x < W; x++) {
+    for (let y = yTop; y < yBot; y++) {
+      if (luma[y * W + x] > thresh) {
+        colHas[x] = 1;
+        break;
+      }
+    }
+  }
+
+  const segs = [];
+  let inSeg = false, s0 = 0;
+  for (let cx = 0; cx < W; cx++) {
+    if (colHas[cx] && !inSeg) {
+      s0 = cx;
+      inSeg = true;
+    } else if (!colHas[cx] && inSeg) {
+      if (cx - s0 >= 2) segs.push([s0, cx]);
+      inSeg = false;
+    }
+  }
+  if (inSeg && W - s0 >= 2) segs.push([s0, W]);
+
+  const candidates = [];
+  const xMinCut = Math.floor(W * 0.18);
+  const xMaxCut = Math.floor(W * 0.82);
+  const minBH = Math.max(6, Math.floor(H * 0.22));
+
+  for (const [a, b] of segs) {
+    if (b < xMinCut || a > xMaxCut) continue;
+    let firstY = -1, lastY = -1;
+    for (let y = yTop; y < yBot; y++) {
+      let rowHit = false;
+      const rowOff = y * W;
+      for (let x = a; x < b; x++) {
+        if (luma[rowOff + x] > thresh) { rowHit = true; break; }
+      }
+      if (rowHit) {
+        if (firstY < 0) firstY = y;
+        lastY = y;
+      }
+    }
+    if (firstY < 0) continue;
+    const ya = Math.max(yTop, firstY - 1);
+    const yb = Math.min(yBot, lastY + 2);
+    const bh = yb - ya;
+    if (bh < minBH) continue;
+    const xa = Math.max(0, a - 1);
+    const xb = Math.min(W, b + 1);
+    candidates.push({
+      wFrac: (b - a) / W,
+      x1Frac: b / W,
+      patch: resizeDigitBox(luma, W, xa, xb, ya, yb),
+    });
+  }
+
+  if (candidates.length >= 2) {
+    const last = candidates[candidates.length - 1];
+    if (last.wFrac >= 0.115 && last.x1Frac >= 0.46) {
+      return { digitSegments: candidates.slice(0, -1), hasFen: true, allCandidates: candidates };
+    }
+  }
+  const digitSegments = candidates.filter((s) => s.wFrac < 0.115);
+  return { digitSegments, hasFen: candidates.some((s) => s.wFrac >= 0.115), allCandidates: candidates };
+}
