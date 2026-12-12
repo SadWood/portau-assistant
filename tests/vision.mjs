@@ -22,9 +22,17 @@ for (const [name, board, ours, theirs, ourScore, theirScore] of [
   const buf = execFileSync("ffmpeg", ["-loglevel", "error", "-i", file, "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
     { maxBuffer: 8 * 1024 * 1024 });
   assert.equal(buf.length, 1600 * 875 * 4);
-  const { reading, viewport } = recognizeCards(buf, 1600, 875, cards);
-  const meta = recognizeMeta(buf, 1600, 875, reading, digits, viewport, ui);
+  const cache = {};
+  const { reading, viewport, inferred } = recognizeCards(buf, 1600, 875, cards, cache);
+  assert.ok(inferred.every(Boolean));
+  const cached = recognizeCards(buf, 1600, 875, cards, cache);
+  assert.ok(!cached.inferred.some(Boolean));
+  const repeated = recognizeCards(buf, 1600, 875, cards, cache, [5, 10]);
+  assert.deepEqual(repeated.inferred.flatMap((fresh, i) => fresh ? [i] : []), [4, 5, 6, 7, 10]);
+  assert.deepEqual(repeated.reading, reading);
+  const { minDigitConfidence, ...meta } = recognizeMeta(buf, 1600, 875, reading, digits, viewport, ui);
   assert.deepEqual(reading, { board: [...board], ours, theirs });
+  assert.ok(minDigitConfidence >= 0.55 && minDigitConfidence <= 1);
   assert.deepEqual(meta, { inGame: true, ourScore, theirScore, turn: "ours", settlement: null });
   console.log("[PASS]", name, viewport);
 }

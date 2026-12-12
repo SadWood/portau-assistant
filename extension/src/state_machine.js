@@ -88,6 +88,55 @@ export function matchesAdvice(advice, reading, meta) {
     reading[zone].every((card, i) => card === "?" || card === advice[zone][i]));
 }
 
+// Slot order matches the classifier batch, not the visual order of the board.
+function classifierSlots(reading) {
+  return [...reading.theirs, ...reading.ours, ...reading.board];
+}
+
+export function slotsToRecheck(frames, previous) {
+  const rows = frames.map(classifierSlots);
+  const base = previous ? classifierSlots(previous) : rows[0];
+  return base.flatMap((card, i) => rows.some((row) => row[i] === "?" || row[i] !== card) ? [i] : []);
+}
+
+export function needsMoreMeta(metas) {
+  return ["ourScore", "theirScore", "turn"].some((key) =>
+    new Set(metas.map((m) => m[key]).filter((v) => v != null && v !== "unknown")).size > 1);
+}
+
+// A changed slot needs two independent model runs. A cached probability
+// carried into another frame is not a second observation of that change.
+export function canConfirmPair(samples, previous, locked) {
+  if (!previous || samples.length !== 2 || previous.ourScore == null || previous.theirScore == null ||
+      previous.turn === "unknown") return false;
+  const frames = samples.map((s) => s.det.reading);
+  if (hasKnownConflict(frames) || needsMoreMeta(samples.map((s) => s.meta))) return false;
+  for (const { det, meta } of samples) {
+    if (!meta.inGame || meta.settlement || meta.turn === "unknown" ||
+        meta.ourScore == null || meta.theirScore == null ||
+        meta.ourScore < previous.ourScore || meta.theirScore < previous.theirScore ||
+        !(meta.minDigitConfidence >= 0.90 && det.minAcceptedConfidence >= 0.90) || validateConservationIssue(det.reading) ||
+        det.visualLockedSlots.size !== locked.size ||
+        [...locked].some((slot) => !det.visualLockedSlots.has(slot))) return false;
+  }
+  const { ourScore, theirScore, turn } = samples[0].meta;
+  if (!frames[0].board.includes(".") || (locked.size && turn !== "ours")) return false;
+  const changed = frames[0].board.flatMap((v, i) => v === previous.reading.board[i] ? [] : [i]);
+  if (changed.length) {
+    // Avoid confirming the animation between placing a card and scoring it.
+    if (locked.size || changed.length !== 1) return false;
+    const points = slotPoints(previous.reading.board, changed[0]);
+    const ours = ourScore - previous.ourScore;
+    const theirs = theirScore - previous.theirScore;
+    if (!((ours === points && !theirs) || (!ours && theirs === points))) return false;
+  }
+  const before = classifierSlots(previous.reading);
+  const after = classifierSlots(frames[0]);
+  return slotsToRecheck(frames, previous.reading).every((i) =>
+    (i < 8 ? before[i] !== "Joker" && after[i] !== "Joker" : before[i] === "." && after[i] !== "*") &&
+    samples.every((s) => s.det.inferred[i]));
+}
+
 export function hasKnownConflict(frames) {
   if (!frames.length) return false;
   const flat = frames.map((r) => [...r.board, ...r.ours, ...r.theirs]);

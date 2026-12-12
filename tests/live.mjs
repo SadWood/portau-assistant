@@ -33,6 +33,7 @@ const video = {
   async play() {},
 };
 for (const mode of ["timeout", "error", "done"]) {
+  video.frames = 0;
   let count = 0, stalls = 0, closed = 0;
   const frame = { close() { closed++; } };
   let finish;
@@ -85,3 +86,74 @@ for (const mode of ["timeout", "error", "done"]) {
 }
 delete globalThis.MediaStreamTrackProcessor;
 console.log("[PASS] manual correction, hover, distinct frames, reader timeout/error/end and recovery");
+
+const prev = { reading, ...meta };
+const moved = { ...reading, board: [...".23.....9...."], ours: ["A", "8", "Q", "K"] };
+const sample = (r = moved, m = {}, extra = {}) => ({
+  det: { reading: r, visualLockedSlots: new Set(), minAcceptedConfidence: 0.96,
+    inferred: Array(21).fill(true), ...extra },
+  meta: { ...meta, ourScore: 4, minDigitConfidence: 0.99, ...m },
+});
+const pair = (a, b, baseline = prev) => state.canConfirmPair([a, b], baseline, new Set());
+assert.ok(pair(sample(), sample()));
+assert.ok(pair(sample(reading, { ourScore: 2, turn: "theirs" }), sample(reading, { ourScore: 2, turn: "theirs" })));
+assert.ok(!pair(sample(), sample(moved, { ourScore: 5 })));
+assert.ok(!pair(sample(), sample(moved, { inGame: false })));
+assert.ok(pair(sample(reading, { ourScore: 4 }), sample(reading, { ourScore: 4 })));
+assert.ok(!pair(sample(), sample(), null));
+assert.ok(!pair(sample(), sample(reading)));
+assert.ok(!pair(sample(), sample(moved, { turn: "theirs" })));
+assert.ok(!pair(sample(), sample(moved, {}, { minAcceptedConfidence: 0.8 })));
+assert.ok(!pair(sample(), sample(moved, {}, { inferred: Array(21).fill(false) })));
+for (const make of [
+  () => sample(moved, { ourScore: 2 }),
+  () => sample(moved, { minDigitConfidence: 0.6 }),
+  () => sample(fixed), () => sample(moved, { ourScore: null }),
+  () => sample(moved, { turn: "unknown" }), () => sample(moved, { ourScore: 1 }),
+  () => sample(moved, {}, { visualLockedSlots: new Set([3]) }),
+  () => sample({ ...moved, theirs: ["?", "5", "6", "7"] }),
+  () => sample({ ...moved, ours: ["A", "Joker", "Q", "K"] }),
+]) assert.ok(!pair(make(), make()));
+assert.deepEqual(state.slotsToRecheck([moved], reading), [5, 9]);
+assert.deepEqual(state.slotsToRecheck([reading, { ...reading, theirs: ["?", "5", "6", "7"] }], reading), [0]);
+assert.ok(state.needsMoreMeta([meta, meta, { ...meta, ourScore: 3 }]));
+assert.ok(state.needsMoreMeta([meta, meta, { ...meta, turn: "theirs" }]));
+assert.ok(!state.needsMoreMeta([meta, meta, { ...meta, turn: "unknown" }]));
+console.log("[PASS] two-frame confirmation, strict transitions, selective rechecks and score/turn conflicts");
+
+{
+  let plays = 0, stalls = 0;
+  const frozen = { ...video, frames: 0, paused: false, async play() { plays++; } };
+  const source = new FrameSource(stream, frozen, () => {}, () => stalls++);
+  await source.start();
+  frozen.frames = 9;
+  source.check();
+  assert.equal(source.take(), frozen);
+  source.arrival -= 4100;
+  source.check();
+  assert.equal(plays, 2, "frozen but unpaused video must be reattached");
+  source.check();
+  assert.equal(plays, 2, "do not restart on every tick");
+  assert.equal(stalls, 1);
+  assert.equal(source.take(), null);
+  frozen.frames = 1;
+  source.check();
+  assert.equal(source.take(), frozen);
+  source.close();
+}
+
+{
+  const source = new FrameSource(stream, video, () => {}, () => {});
+  for (let i = 0; i < 4; i++) source.recordCost(performance.now() - 60);
+  source.arrived();
+  assert.ok(source.slow);
+  assert.equal(source.take(), null, "throttling should defer readback");
+  source.arrived();
+  source.nextRead = 0;
+  assert.equal(source.take(), video);
+  assert.equal(source.take(), null, "throttling must not queue old frames");
+  for (let i = 0; i < 12; i++) source.recordCost(performance.now());
+  assert.ok(!source.slow);
+  source.close();
+}
+console.log("[PASS] frozen video recovery and adaptive readback rate");

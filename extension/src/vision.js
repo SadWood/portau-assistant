@@ -5,9 +5,14 @@ import { recognizeCards, recognizeMeta } from "./recognizer.js";
 export function createRecognizer({ cards, digits, ui }) {
   cards._gpuRunner = createWebGLCardRunner(cards, runModelCPU);
   let cache = {};
-  return ({ rgba, w, h, reset }) => {
-    if (reset) cache = {};
-    const det = recognizeCards(rgba, w, h, cards, cache);
+  let refreshAt = 0;
+  return ({ rgba, w, h, reset, recheck }) => {
+    const now = performance.now();
+    if (reset || now >= refreshAt) {
+      cache = {};
+      refreshAt = now + 2000;
+    }
+    const det = recognizeCards(rgba, w, h, cards, cache, recheck);
     const meta = recognizeMeta(rgba, w, h, det.reading, digits, det.viewport, ui);
     return { det, meta };
   };
@@ -20,7 +25,6 @@ export function createVision(models) {
   function disable(error) {
     worker?.terminate();
     worker = null;
-    clearTimeout(pending?.timeout);
     pending?.reject(error);
     pending = null;
     console.warn("[Portau] Falling back to local recognition", error);
@@ -32,7 +36,6 @@ export function createVision(models) {
     worker.onmessage = ({ data }) => {
       if (data.error) return disable(new Error(data.error));
       if (!pending) return;
-      clearTimeout(pending.timeout);
       pending.resolve(data);
       pending = null;
     };
@@ -40,15 +43,14 @@ export function createVision(models) {
   } catch (error) {
     disable(error);
   }
-  return async (frame) => {
+  const recognize = async (frame) => {
     if (!worker) {
       local ??= createRecognizer(models);
       return local(frame);
     }
     if (pending) throw new Error("Recognition already running");
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => disable(new Error("Recognition timed out")), 10000);
-      pending = { resolve, reject, timeout };
+      pending = { resolve, reject, start: performance.now() };
       try {
         worker.postMessage(frame, [frame.rgba.buffer]);
       } catch (error) {
@@ -56,4 +58,10 @@ export function createVision(models) {
       }
     });
   };
+  // Run the watchdog on the active window's clock, including when the
+  // opener's timers are throttled and the worker stops responding.
+  recognize.checkTimeout = () => {
+    if (pending && performance.now() - pending.start >= 2000) disable(new Error("Recognition timed out"));
+  };
+  return recognize;
 }

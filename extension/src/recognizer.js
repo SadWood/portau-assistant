@@ -398,7 +398,7 @@ function packBatch(patches) {
   return buf;
 }
 
-export function recognizeCards(rgba, w, h, cardModel, cache = null) {
+export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []) {
   const vp = detectViewport(rgba, w, h);
   let chosenK = detectOurHandLockedCount(rgba, w, h, vp);
   let chosenOurQuads = ourHandQuads(chosenK);
@@ -419,6 +419,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null) {
     for (let i = 0; i < 21; i++) {
       dirtyFlags[i] = !cache.probs[i] || cardPatchChanged(allPatches[i], cache.patches[i]);
     }
+    for (const i of recheck) dirtyFlags[i] = true;
     if (dirtyFlags[0] || dirtyFlags[1] || dirtyFlags[2] || dirtyFlags[3]) {
       for (let i = 0; i < 4; i++) dirtyFlags[i] = true;
     }
@@ -741,9 +742,12 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null) {
     }
   }
 
+  // Compare gradual motion against the pixels actually classified, not
+  // against an ever-moving reference from the immediately preceding frame.
+  const inferred = allProbs.map((p, i) => p !== cache?.probs?.[i]);
   if (cache) {
     cache.chosenK = chosenK;
-    cache.patches = activePatches;
+    cache.patches = activePatches.map((p, i) => inferred[i] ? p : cache.patches[i]);
     cache.probs = allProbs;
   }
 
@@ -774,6 +778,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null) {
     ourProbs,
     boardProbs,
     visualLockedSlots,
+    inferred,
     minAcceptedConfidence,
     viewport: vp,
   };
@@ -834,17 +839,19 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
     }
 
     let digits = "";
+    let confidence = 1;
     for (let i = 0; i < endIdx; i++) {
       const { bestIdx, bestVal } = topPred(probs[i]);
       if (bestIdx < 10 && bestVal >= 0.55) {
         digits += String(bestIdx);
+        confidence = Math.min(confidence, bestVal);
       } else {
         return { score: null, hasFen };
       }
     }
 
     const val = parseInt(digits, 10);
-    return { score: (Number.isInteger(val) && val >= 0 && val <= 84) ? val : null, hasFen };
+    return { score: (Number.isInteger(val) && val >= 0 && val <= 84) ? val : null, hasFen, confidence };
   };
 
   const primary = tryDecode(0.60, 0.50);
@@ -852,6 +859,7 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
   const retry = tryDecode(0.48, 0.40);
   return {
     score: retry.score,
+    confidence: retry.confidence,
     hasFen: primary.hasFen || retry.hasFen,
   };
 }
@@ -1241,6 +1249,7 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
 
   return {
     inGame,
+    minDigitConfidence: Math.min(ourRes.confidence ?? 0, theirRes.confidence ?? 0),
     ourScore: ourRes.score,
     theirScore: theirRes.score,
     turn,

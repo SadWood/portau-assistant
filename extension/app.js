@@ -1,7 +1,7 @@
 import { RANKS } from "./src/geometry.js";
 import { loadFloat16Model } from "./src/cnn.js";
 import { createVision } from "./src/vision.js";
-import { FrameSource } from "./src/frame_source.js";
+import { CAPTURE_FPS, FrameSource } from "./src/frame_source.js";
 import { fuseDetailedReadings } from "./src/recognizer.js";
 import {
   MatchStateMachine,
@@ -10,6 +10,9 @@ import {
   canScoreReading,
   validateConservationIssue,
   hasKnownConflict,
+  canConfirmPair,
+  needsMoreMeta,
+  slotsToRecheck,
   describeWaitSlots,
   fuseVisualLockedSlots,
   fuseMetaReadings,
@@ -49,6 +52,7 @@ let source = null;
 let revision = 0;
 let samples = [];
 let resetCache = true;
+let recheck = [];
 let consecutiveOutOfGame = 0;
 let isPolling = false;
 let isPaused = false;
@@ -61,6 +65,7 @@ let lastConnector = null;
 function invalidateSamples() {
   revision++;
   samples = [];
+  recheck = [];
   resetCache = true;
 }
 
@@ -76,6 +81,7 @@ function showUnavailable(spec) {
 
 function checkCapture() {
   if (!source || isPaused) return;
+  recognizeFrame.checkTimeout();
   source.check();
   if (latchedAdvice?.heldUntil && performance.now() >= latchedAdvice.heldUntil) {
     showUnavailable(msg("status.waitUnknownDefault"));
@@ -96,7 +102,7 @@ function startPollLoop() {
   if (!mediaStream) return;
   const owner = activeWindow();
   pollTimerOwner = owner;
-  pollTimer = owner.setInterval(checkCapture, 100);
+  pollTimer = owner.setInterval(checkCapture, 1000 / CAPTURE_FPS);
 }
 
 const stateMachine = new MatchStateMachine();
@@ -264,8 +270,8 @@ function rawSigOf(reading, meta, locks) {
   return `${reading.board.join(",")}|${reading.ours.join(",")}|${reading.theirs.join(",")}|${meta.inGame ? 1 : 0}:${meta.ourScore ?? "?"}:${meta.theirScore ?? "?"}:${meta.turn}|${[...locks].sort().join(",")}`;
 }
 
-function computeSoftFollowDecision(detailedFrames, rawFrames, fusedReading, previous) {
-  if (detailedFrames.length < 3 || hasKnownConflict(rawFrames)) return "wait";
+function computeSoftFollowDecision(conflict, fusedReading, previous) {
+  if (conflict) return "wait";
   if (!canScoreReading(fusedReading) || fusedReading.theirs.includes("?")) return "wait";
   if (previous && sameReading(previous, fusedReading)) return "unchanged";
   return "update";
@@ -810,7 +816,7 @@ function startInlineScoreEdit(side) {
   input.min = "0";
   input.max = "84";
   input.className = "inline-score-input";
-  input.value = prevVal !== null ? String(prevVal) : "0";
+  input.defaultValue = prevVal !== null ? String(prevVal) : "0";
   input.setAttribute("aria-label", tr(side === "ours" ? "table.scoreOursAria" : "table.scoreOppAria"));
   valEl.appendChild(input);
 
@@ -819,11 +825,12 @@ function startInlineScoreEdit(side) {
     if (editingScoreSide === side) editingScoreSide = null;
     valEl.textContent = prevVal !== null ? tr("unit.points", { n: prevVal }) : "--";
   };
-  const commit = () => {
+  const commit = (onBlur = false) => {
     if (finished) return;
     finished = true;
     if (editingScoreSide === side) editingScoreSide = null;
     const parsed = parseScoreField(input.value);
+    if (onBlur && input.value === input.defaultValue) return restore();
     if (parsed === null) {
       restore();
       setStatus(msg("status.scoreRange"));
@@ -852,7 +859,7 @@ function startInlineScoreEdit(side) {
       restore();
     }
   });
-  input.addEventListener("blur", () => commit());
+  input.addEventListener("blur", () => commit(true));
   input.focus();
   input.select();
 }
@@ -1371,13 +1378,16 @@ async function pollOnce() {
   if (!input) return;
   isPolling = true;
   const stamp = revision;
+  const start = performance.now();
   try {
     const frame = drawSourceRGBA(input, input.displayWidth || input.videoWidth, input.displayHeight || input.videoHeight);
     if (!frame) return;
-    const task = recognizeFrame({ ...frame, reset: resetCache });
+    const task = recognizeFrame({ ...frame, reset: resetCache, recheck });
+    recheck = [];
     resetCache = false;
     const sample = await task;
     if (stamp !== revision || isPaused || editingScoreSide !== null || activePickerTarget !== null) return;
+    source.recordCost(start);
     const { det, meta: current } = sample;
     if (!samples.length && current.inGame) {
       if (!automaticInvalid && manualOverrideActive && rawSigOf(det.reading, current, det.visualLockedSlots) === manualGuardRawSig) return;
@@ -1391,7 +1401,13 @@ async function pollOnce() {
     }
 
     samples.push(sample);
-    if (current.inGame && samples.length < 3) return;
+    if (current.inGame && samples.length < 3) {
+      if (automaticInvalid || manualOverrideActive ||
+          !canConfirmPair(samples, stateMachine.lastCommitted, stateMachine.lockedSlots)) {
+        recheck = slotsToRecheck(samples.map((s) => s.det.reading), acceptedRead);
+        return;
+      }
+    }
     if (current.settlement && samples.length < 2) return;
     const detailedFrames = samples.map((s) => s.det);
     const frames = detailedFrames.map((d) => d.reading);
@@ -1401,9 +1417,14 @@ async function pollOnce() {
     const latestConf = det.minAcceptedConfidence;
     // Keep the latest two observations across a transition, so the next
     // stable frame can confirm a move without waiting for another full batch.
-    samples = hasKnownConflict(frames) && current.inGame ? samples.slice(-2) : [];
-
+    const cardConflict = hasKnownConflict(frames);
+    const metaConflict = current.inGame && needsMoreMeta(metas);
     let reading = fuseDetailedReadings(detailedFrames);
+    if (current.inGame && samples.length === 2 && !sameReading(reading, frames[1])) {
+      recheck = slotsToRecheck([...frames, reading], acceptedRead);
+      return;
+    }
+    samples = (cardConflict || metaConflict) && current.inGame ? samples.slice(-2) : [];
     const meta = fuseMetaReadings(metas);
     const fusedLocks = fuseVisualLockedSlots(visLocks);
     if (reading.board.includes("?") && stateMachine.lastCommitted && detailedFrames.length > 0) {
@@ -1565,24 +1586,26 @@ async function pollOnce() {
     }
     manualOverrideActive = false;
     manualGuardRawSig = null;
-    const dec = computeSoftFollowDecision(detailedFrames, frames, reading, acceptedRead);
+    const dec = computeSoftFollowDecision(cardConflict || metaConflict, reading, acceptedRead);
     if (dec === "wait") {
       automaticInvalid = true;
-      resetCache = true;
-      if (!addsLocks(fusedLocks, meta) && frames.every((r, i) => canHoldHoverLatch(r, metas[i]))) {
+      recheck = slotsToRecheck([...frames, reading], acceptedRead);
+      if (!metaConflict && !addsLocks(fusedLocks, meta) && frames.every((r, i) => canHoldHoverLatch(r, metas[i]))) {
         setStatus(msg("status.latched"));
         return;
       }
       latchedAdvice = null;
 
       const fusedWait = describeWaitSlots([reading]);
-      const waitInfo = hasKnownConflict(frames)
+      const waitInfo = cardConflict
         ? describeWaitSlots(frames)
         : (fusedWait.summary ? fusedWait : describeWaitSlots(frames));
       // Slot names depend on the language, so keep the frames and rebuild the summary at render time.
-      const waitFrames = hasKnownConflict(frames) ? frames : (fusedWait.summary ? [reading] : frames);
+      const waitFrames = cardConflict ? frames : (fusedWait.summary ? [reading] : frames);
       const waitSummary = (lang) => describeWaitSlots(waitFrames, lang).summary;
-      if (hasKnownConflict(frames)) {
+      if (metaConflict && !cardConflict) {
+        setStatus(msg("status.waitUnknownDefault"));
+      } else if (cardConflict) {
         recorder.recordAnomaly(
           "conflict",
           tr("anomaly.conflict", { detail: waitInfo.summary ? tr("anomaly.conflictDetail", { summary: waitInfo.summary }, "zh-CN") : "" }, "zh-CN"),
@@ -1786,7 +1809,7 @@ async function startCapture() {
       return;
     }
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 10, max: 15 }, cursor: "never" },
+      video: { frameRate: { ideal: CAPTURE_FPS, max: 30 }, cursor: "never" },
       audio: false,
     });
     stopCapture();
@@ -1859,6 +1882,10 @@ async function togglePiP() {
     bindText("btn-pip", "btn.pipRestore");
     applyAllStatic();
     pip.addEventListener("resize", redrawConnector);
+    pip.addEventListener("blur", () => {
+      closeCardPopover();
+      pip.document.querySelector(".inline-score-input")?.blur();
+    });
     startPollLoop();
     redrawConnector();
     pip.setTimeout(() => pollOnce(), 120);

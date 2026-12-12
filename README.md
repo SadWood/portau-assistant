@@ -47,6 +47,8 @@ You need Chrome or Edge 116 or newer, on Windows or macOS.
 
 Install the extension on the computer that runs the game.
 
+The assistant targets 20 frames per second and slows recognition under sustained load. During a match, two clear, matching frames can confirm a change. New matches, Joker or lock changes, and conflicting readings need additional checks.
+
 ### Language
 
 The assistant starts in Simplified Chinese if your browser is set to Chinese, and in English otherwise. Switch with **EN / 中** in the top bar. The assistant remembers your choice and uses it for tips, voice prompts and new reviews.
