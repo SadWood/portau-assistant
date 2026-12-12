@@ -47,11 +47,13 @@ You need Chrome or Edge 116 or newer, on Windows or macOS.
 
 Install the extension on the computer that runs the game.
 
+Each board slot can be empty, hold a Joker, or hold an ordinary card whose rank is fixed by the slot. The assistant combines the scores for all ordinary ranks on the board. It still reads individual ranks in both hands and waits when the image is unclear.
+
 The assistant targets 20 frames per second and slows recognition under sustained load. During a match, two clear, matching frames can confirm a change. New matches, Joker or lock changes, and conflicting readings need additional checks.
 
 When a play, trade or score change contradicts a tip, the assistant clears the tip and stops speaking. While confirming a change, it requests a fresh frame after roughly 150 ms without an update. Delivery depends on the browser and the shared window.
 
-Enable **Diagnostics** in the main window to see the incoming frame rate, recognition time, and the ages of the latest reading and confirmation in both windows. If the reading age keeps climbing, check that the shared window is updating. If only the confirmation age climbs, the assistant is still trying to confirm the position.
+Enable **Diagnostics** in the main window to see the active capture method, reconnect count, incoming frame rate, recognition time, and the ages of the latest reading and confirmation in both windows. If the reading age keeps climbing, check that the shared window is updating. If only the confirmation age climbs, the assistant is still trying to confirm the position.
 
 ### Language
 
@@ -72,7 +74,7 @@ The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** 
 
 - Automatic detection of whose turn it is and of the result screen was built with the Chinese game client. In other game languages, card and score reading should still work, but turn and result detection may be less reliable. Click a card or score to correct it.
 - **Pin on top** requires picture-in-picture support. If the button is disabled, use the regular assistant window.
-- If no new frame arrives for 4 seconds, the assistant clears the previous tip and tries to recover. If the warning persists, make sure the game is visible and select its window again.
+- After 1.2 seconds without a new frame, the assistant tries another capture method on the same share. It can switch sooner if the shared window responds but the active reader stalls. If backup video freezes, it rebuilds the direct reader. If the warning persists, make sure the game is visible and select its window again.
 - The odds are estimates. A win counts as 1, a draw as ½, and a loss as 0. An estimate of 50% can include a draw or a mix of wins and losses.
 
 ## For developers

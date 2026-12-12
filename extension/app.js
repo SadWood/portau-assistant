@@ -59,8 +59,7 @@ let lastConfirmed = null;
 let consecutiveOutOfGame = 0;
 let isPolling = false;
 let isPaused = false;
-let pollTimer = null;
-let pollTimerOwner = null;
+let stopPolling = null;
 let pipWindow = null;
 let isCompactMode = false;
 let lastConnector = null;
@@ -90,6 +89,8 @@ function updateDiagnostics() {
   const now = performance.now();
   const age = (time) => time == null ? "--" : ((now - time) / 1000).toFixed(1);
   const text = tr("status.diagnostics", {
+    channel: source ? tr(source.usingVideo ? "status.video" : "status.reader") : "--",
+    retries: source?.reconnects ?? 0,
     fps: !source || isPaused || source.stalled ? 0 : source.fps,
     cost: source?.cost == null ? "--" : Math.round(source.cost),
     result: age(source?.lastResult),
@@ -130,19 +131,35 @@ function checkCapture() {
 }
 
 function clearPollLoop() {
-  if (pollTimer !== null) {
-    (pollTimerOwner || window).clearInterval(pollTimer);
-    pollTimer = null;
-    pollTimerOwner = null;
-  }
+  stopPolling?.();
+  stopPolling = null;
 }
 
 function startPollLoop() {
   clearPollLoop();
   if (!mediaStream) return;
   const owner = activeWindow();
-  pollTimerOwner = owner;
-  pollTimer = owner.setInterval(checkCapture, 1000 / CAPTURE_FPS);
+  const period = 1000 / CAPTURE_FPS;
+  let lastCheck = performance.now();
+  const tick = () => {
+    lastCheck = performance.now();
+    checkCapture();
+  };
+  const timer = owner.setInterval(tick, period);
+  // A visible PiP may keep painting while timer callbacks are delayed.
+  // Only cover missed checks. FrameSource still supplies each frame once.
+  let paint = null;
+  function onPaint() {
+    if (paint === null) return;
+    paint = owner.requestAnimationFrame(onPaint);
+    if (performance.now() - lastCheck >= 2 * period) tick();
+  }
+  if (owner !== window) paint = owner.requestAnimationFrame(onPaint);
+  stopPolling = () => {
+    owner.clearInterval(timer);
+    if (paint !== null) owner.cancelAnimationFrame(paint);
+    paint = null;
+  };
 }
 
 const stateMachine = new MatchStateMachine();

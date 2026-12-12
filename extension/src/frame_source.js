@@ -1,5 +1,6 @@
 export const CAPTURE_FPS = 20;
 const FRAME_MS = 1000 / CAPTURE_FPS;
+const STALL_MS = 1200;
 
 // Keep only the newest frame while recognition runs or the editor is open.
 export class FrameSource {
@@ -25,14 +26,16 @@ export class FrameSource {
     this.fps = 0;
     this.rateStart = this.arrival;
     this.rateSeq = 0;
-    this.refreshAfter = 0;
-    this.refreshPending = false;
+    this.reconnects = 0;
+    this.resetRefresh();
   }
 
   async start() {
+    if (this.closed || this.track.readyState !== "live") return;
     if (typeof MediaStreamTrackProcessor !== "function") return this.fallback(false);
+    let reader = null;
     try {
-      const reader = new MediaStreamTrackProcessor({ track: this.track }).readable.getReader();
+      reader = new MediaStreamTrackProcessor({ track: this.track }).readable.getReader();
       this.reader = reader;
       while (!this.closed) {
         const { value, done } = await reader.read();
@@ -45,13 +48,14 @@ export class FrameSource {
         this.arrived();
       }
     } catch (error) {
-      if (!this.closed && !this.usingVideo) console.warn("[Portau] Frame reader unavailable", error);
+      if (!this.closed && reader === this.reader) console.warn("[Portau] Frame reader unavailable", error);
     }
-    this.fallback();
+    if (reader === this.reader) this.fallback();
   }
 
   arrived() {
     this.seq++;
+    this.deliveryDeadline = null;
     this.arrival = performance.now();
     this.stalled = false;
     this.onFrame();
@@ -90,8 +94,12 @@ export class FrameSource {
   fallback(interrupted = true) {
     if (this.closed || this.usingVideo || this.track.readyState !== "live") return;
     this.usingVideo = true;
+    this.resetRefresh();
     this.releaseReader();
-    if (interrupted) this.stall();
+    if (interrupted) {
+      this.reconnects++;
+      this.stall();
+    }
     this.bindVideo();
   }
 
@@ -118,26 +126,54 @@ export class FrameSource {
     this.onStall();
   }
 
+  resetRefresh() {
+    this.capture = null;
+    this.refreshPending = null;
+    this.deliveryDeadline = null;
+    this.refreshAfter = 0;
+  }
+
+  recover() {
+    if (!this.usingVideo) return this.fallback();
+    // A hidden backup video can stop presenting frames even on a live track.
+    // Rebuild the primary reader on the existing share instead of staying
+    // permanently dependent on the video's playback counters.
+    this.reconnects++;
+    this.stall();
+    this.video.srcObject = null;
+    this.usingVideo = false;
+    this.resetRefresh();
+    this.arrival = performance.now();
+    this.start();
+  }
+
   // Ask the source for a refresh, but count only deliveries through our
   // normal reader. A grab may be the very same frame the reader receives.
   async requestRefresh(now) {
     if (this.refreshPending || now < this.refreshAfter) return;
-    this.refreshPending = true;
+    const request = {};
+    this.refreshPending = request;
     this.refreshAfter = now + 150;
     try {
       if (typeof this.track.requestFrame === "function") {
         this.track.requestFrame();
       } else if (typeof ImageCapture === "function") {
         this.capture ??= new ImageCapture(this.track);
+        const seq = this.seq;
         const bitmap = await this.capture.grabFrame();
         bitmap.close();
+        // Give the active channel time to deliver that same frame first.
+        if (this.refreshPending === request && this.seq === seq) {
+          this.deliveryDeadline ??= performance.now() + 150;
+        }
       }
     } catch (error) {
-      if (!this.closed && !this.refreshFailed) console.warn("[Portau] Frame refresh unavailable", error);
+      if (this.refreshPending !== request) return;
+      if (!this.refreshFailed) console.warn("[Portau] Frame refresh unavailable", error);
       this.refreshFailed = true;
       this.refreshAfter = performance.now() + 2000;
     } finally {
-      this.refreshPending = false;
+      if (this.refreshPending === request) this.refreshPending = null;
     }
   }
 
@@ -160,15 +196,8 @@ export class FrameSource {
       this.rateSeq = this.seq;
     }
     const idle = now - this.arrival;
-    if (idle >= 4000) {
-      if (!this.usingVideo) this.fallback();
-      else {
-        this.stall();
-        // Playback can freeze in the background with paused === false.
-        // Reattach the existing shared track, without requesting permission again.
-        this.video.srcObject = null;
-        this.bindVideo();
-      }
+    if (idle >= STALL_MS || (this.deliveryDeadline !== null && now >= this.deliveryDeadline)) {
+      this.recover();
     } else if (idle >= (confirming ? 150 : 600)) {
       this.requestRefresh(now);
     }
@@ -176,6 +205,7 @@ export class FrameSource {
 
   close() {
     this.closed = true;
+    this.resetRefresh();
     this.releaseReader();
     if (this.video.srcObject === this.stream) this.video.srcObject = null;
   }

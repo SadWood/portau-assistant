@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { PATCH_FLOATS, cardPatchChanged } from "../extension/src/geometry.js";
 import { loadFloat16Model } from "../extension/src/cnn.js";
-import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot } from "../extension/src/recognizer.js";
+import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot, fuseDetailedReadings } from "../extension/src/recognizer.js";
 import {
   MatchStateMachine,
   validateConservation,
@@ -249,6 +249,27 @@ function testGoldenVectors() {
     });
   }
 
+  // Ordinary cards take the board slot's rank, even when the model splits two digits.
+  const split = Object.assign(Array(15).fill(0), {5: 0.47, 7: 0.48, 13: 0.01, 14: 0.04});
+  const mixed = constrainedDecode21([split], Array(13).fill(split));
+  assert.deepEqual(mixed.board, ["A","2","3","4","5","6","7","8","9","10","J","Q","K"]);
+  assert.equal(mixed.theirs[0], "?", "hands still need the actual rank");
+  assert.ok(Math.abs(decodeBoardSlot(split, 5).p1 - 0.95) < 1e-6);
+
+  // Changing the predicted digit alone must not split the last frame off.
+  const boardFrame = (rank, normal, joker, empty) => {
+    const boardProbs = Array.from({length: 13}, () => Object.assign(Array(15).fill(0), {14: 1}));
+    boardProbs[5] = Object.assign(Array(15).fill(0), {[rank]: normal, 13: joker, 14: empty});
+    return { boardProbs, reading: constrainedDecode21([], boardProbs) };
+  };
+  const uncertain = boardFrame(5, 0.70, 0, 0.30);
+  const occupied = boardFrame(7, 0.98, 0, 0.02);
+  assert.equal(fuseDetailedReadings([uncertain, uncertain, occupied]).board[5], "6");
+  for (const other of [boardFrame(5, 0, 1, 0), boardFrame(5, 0, 0, 1)]) {
+    assert.equal(fuseDetailedReadings([occupied, other]).board[5], "?", "real state conflict");
+  }
+  assert.equal(decodeBoardSlot(Array(15).fill(1 / 15), 5), null, "uniform noise has no card evidence");
+
   // 3. constrainedDecodeCases (8/8)
   for (const tc of golden.constrainedDecodeCases) {
     const got = constrainedDecode21(tc.handProbs, tc.boardProbs);
@@ -262,9 +283,9 @@ function testGoldenVectors() {
   // Folding must not turn an empty-leaning face slot into a card.
   const emptyLeaningKSlot = [0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.0, 0.3, 0.25, 0.02, 0.4];
   assert.equal(decodeBoardSlot(emptyLeaningKSlot, 12), null, "empty-leaning K slot should stay unknown");
-  // Non-face slots keep the strict rule: a Q-heavy patch on the 5 slot is still rejected.
-  assert.equal(decodeBoardSlot(liveKSlot, 4), null, "face mass must not leak into non-face slots");
-  console.log("[PASS] board face-card slots: look-alike J/Q/K mass counts for the slot's own rank (3/3)");
+  // On the 5 slot this same normal card must be a 5.
+  assert.equal(decodeBoardSlot(liveKSlot, 4)?.c1, 4, "ordinary cards take the slot rank");
+  console.log("[PASS] board slots use occupancy and Joker status, hands keep rank identity");
 
   console.log(
     `[PASS] golden vectors: strategy ${golden.strategyCases.length}/24, stateMachine ${golden.stateMachineCases.length}/9, constrainedDecode ${golden.constrainedDecodeCases.length}/8 (41/41)`

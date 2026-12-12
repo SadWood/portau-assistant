@@ -4087,7 +4087,7 @@
       }
     },
     {
-      "name": "decode_04_board_illegal_class_rejects",
+      "name": "decode_04_board_ordinary_mass_and_uncertain_joker",
       "handProbs": [
         [
           0,
@@ -4455,9 +4455,9 @@
           ".",
           ".",
           "4",
-          "?",
+          "5",
           ".",
-          "?",
+          "7",
           "8",
           "9",
           "10",

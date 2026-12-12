@@ -219,3 +219,76 @@ console.log("[PASS] frozen video recovery and adaptive readback rate");
   }
 }
 console.log("[PASS] obsolete play and trade tips, pending refresh, no duplicate or late votes");
+
+// If grabbing from the shared track succeeds while the reader is stuck,
+// do not wait for the full signal-loss timeout or count the grab as a vote.
+{
+  const original = globalThis.ImageCapture;
+  const backup = { ...video, frames: 0 };
+  const source = new FrameSource(stream, backup, () => {}, () => {});
+  globalThis.ImageCapture = class {
+    async grabFrame() { return { close() {} }; }
+  };
+  try {
+    source.arrival -= 650;
+    source.check();
+    await Promise.resolve();
+    source.check();
+    assert.ok(!source.usingVideo, "let a racing reader deliver the refresh");
+    await new Promise(resolve => setTimeout(resolve, 180));
+    source.check();
+    assert.equal(backup.srcObject, stream, "live track with silent reader should switch early");
+    assert.equal(source.take(), null);
+    backup.frames++;
+    source.check();
+    assert.equal(source.take(), backup);
+    assert.equal(source.take(), null);
+  } finally {
+    source.close();
+    if (original) globalThis.ImageCapture = original;
+    else delete globalThis.ImageCapture;
+  }
+}
+console.log("[PASS] early recovery from a silent reader on a live track");
+
+// Once the backup video also freezes, the next attempt needs a new reader.
+// Completing an abandoned read must not knock its replacement back to video.
+{
+  let delayed, deliver, readers = 0, closed = 0;
+  globalThis.MediaStreamTrackProcessor = class {
+    readable = { getReader() {
+      const first = ++readers === 1;
+      return {
+        read: () => new Promise(resolve => { if (first) delayed = resolve; else deliver = resolve; }),
+        async cancel() {},
+      };
+    }};
+  };
+  const backup = { ...video, frames: 0 };
+  const source = new FrameSource(stream, backup, () => {}, () => {});
+  try {
+    const initial = source.start();
+    source.arrival -= 1300;
+    source.check();
+    assert.equal(backup.srcObject, stream);
+    source.arrival -= 1300;
+    source.check();
+    assert.equal(readers, 2);
+    assert.equal(backup.srcObject, null);
+    delayed({value: {close() { closed++; }}});
+    await initial;
+    assert.equal(closed, 1);
+    assert.equal(source.take(), null);
+    const fresh = {close() { closed++; }};
+    deliver({value: fresh});
+    await Promise.resolve();
+    assert.equal(source.take(), fresh);
+    assert.equal(source.take(), null);
+    assert.equal(backup.srcObject, null);
+  } finally {
+    source.close();
+    delete globalThis.MediaStreamTrackProcessor;
+  }
+  assert.equal(closed, 2);
+}
+console.log("[PASS] repeated stalls recover automatically, late reader cannot replace the new one");

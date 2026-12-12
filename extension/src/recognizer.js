@@ -49,45 +49,45 @@ function evalHand(probs) {
   return { label, confidence: bestVal, margin, probs };
 }
 
-const FACE_CLASS_INDICES = [10, 11, 12];
-
-// Board slots J/Q/K can only hold their own face card, so mass the model gives to the
-// other two look-alike face cards is evidence for this slot's rank, not against it.
-function foldBoardFaceMass(p, s) {
-  if (!p || !FACE_CLASS_INDICES.includes(s)) return p;
-  const out = Float32Array.from(p);
-  for (const f of FACE_CLASS_INDICES) {
-    if (f !== s) {
-      out[s] += out[f];
-      out[f] = 0;
-    }
-  }
-  return out;
+// Keep raw model scores for the hand, cache and diagnostics. On the board
+// every ordinary rank is evidence for the same state, even across frames.
+function ordinaryMass(p) {
+  let sum = 0;
+  for (let i = 0; i < JOKER_CLASS_INDEX; i++) sum += p[i];
+  return sum;
 }
 
-function evalBoard(rawProbs, slot) {
-  const probs = foldBoardFaceMass(rawProbs, slot);
-  let bestIdx = 0, bestVal = -1, secondVal = -1;
-  for (let i = 0; i < CARD_CLASSES.length; i++) {
-    const v = probs[i];
-    if (v > bestVal) {
-      secondVal = bestVal;
-      bestVal = v;
-      bestIdx = i;
-    } else if (v > secondVal) {
-      secondVal = v;
-    }
+function boardCandidates(p, slot) {
+  const ordinary = ordinaryMass(p);
+  const joker = p[JOKER_CLASS_INDEX], empty = p[EMPTY_CLASS_INDEX];
+  let c1 = slot, p1 = ordinary, c2 = JOKER_CLASS_INDEX, p2 = joker;
+  if (joker > ordinary) {
+    c1 = JOKER_CLASS_INDEX; p1 = joker; c2 = slot; p2 = ordinary;
   }
-  const margin = bestVal - Math.max(0, secondVal);
-  let label = "?";
-  if (bestIdx === EMPTY_CLASS_INDEX && bestVal >= 0.78) {
-    label = ".";
-  } else if (bestIdx === JOKER_CLASS_INDEX && bestVal >= 0.75 && margin >= 0.25) {
-    label = "*";
-  } else if (bestIdx === slot && bestVal >= 0.72 && margin >= 0.20) {
-    label = RANKS[slot];
+  if (empty > p1) {
+    c2 = c1; p2 = p1; c1 = EMPTY_CLASS_INDEX; p1 = empty;
+  } else if (empty > p2) {
+    c2 = EMPTY_CLASS_INDEX; p2 = empty;
   }
-  return { label, confidence: bestVal, margin, probs: rawProbs };
+  return { c1, p1, c2, p2 };
+}
+
+function boardAccepted({ c1, p1, p2 }, probs) {
+  // Keep borderline empty/Joker readings only with a clear lead over
+  // the runner-up. Wrong ranks no longer drop out of the denominator.
+  if (c1 === EMPTY_CLASS_INDEX || c1 === JOKER_CLASS_INDEX) {
+    return p1 >= 0.68 && p1 - p2 >= 0.35;
+  }
+  // A flat 15-way output adds up to 13/15 ordinary even on noise.
+  // Require a signal in any rank, without matching it to the slot.
+  return p1 >= 0.72 && p1 - p2 >= 0.20 &&
+    probs.some((v, i) => i < JOKER_CLASS_INDEX && v >= 0.20);
+}
+
+function evalBoard(probs, slot) {
+  const d = boardCandidates(probs, slot);
+  const label = boardAccepted(d, probs) ? boardLabelForClass(d.c1, slot) : "?";
+  return { label, confidence: d.p1, margin: d.p1 - d.p2, probs };
 }
 
 function classIndexForReadingLabel(label) {
@@ -97,13 +97,13 @@ function classIndexForReadingLabel(label) {
   return RANKS.indexOf(label);
 }
 
-function syncSlotPrediction(pred, decodedLabel, probs) {
+function syncSlotPrediction(pred, decodedLabel, probs, boardSlot = null) {
   if (pred.label === decodedLabel) return pred;
   if (decodedLabel === "?") {
     return { label: "?", confidence: pred.confidence, margin: pred.margin, probs };
   }
   const idx = classIndexForReadingLabel(decodedLabel);
-  const conf = idx >= 0 && probs && idx < probs.length ? probs[idx] : pred.confidence;
+  const conf = idx === boardSlot ? ordinaryMass(probs) : (probs?.[idx] ?? pred.confidence);
   return { label: decodedLabel, confidence: conf, margin: pred.margin, probs };
 }
 
@@ -133,33 +133,10 @@ export function decodeHandSlot(p) {
   return null;
 }
 
-export function decodeBoardSlot(rawP, s) {
-  if (!rawP || rawP.length < 15) return null;
-  const p = foldBoardFaceMass(rawP, s);
-  const legalMass = p[s] + p[JOKER_CLASS_INDEX] + p[EMPTY_CLASS_INDEX];
-  let maxIllegal = 0;
-  for (let c = 0; c < 13; c++) {
-    if (c !== s && p[c] > maxIllegal) maxIllegal = p[c];
-  }
-  const sortedLegal = [s, JOKER_CLASS_INDEX, EMPTY_CLASS_INDEX].sort((a, b) => (p[b] !== p[a] ? p[b] - p[a] : a - b));
-  const c1 = sortedLegal[0], p1 = p[c1];
-  const c2 = sortedLegal[1], p2 = p[c2];
-  const condP1 = legalMass > 0 ? p1 / legalMass : 0;
-  const condMargin = legalMass > 0 ? (p1 - p2) / legalMass : 0;
-  const rawMargin = p1 - Math.max(p2, maxIllegal);
-
-  let accepted = false;
-  if (c1 === EMPTY_CLASS_INDEX) {
-    accepted = p1 >= 0.78 || (legalMass >= 0.80 && condP1 >= 0.82 && p1 >= 0.62 && p1 > maxIllegal);
-  } else if (c1 === JOKER_CLASS_INDEX) {
-    accepted = (p1 >= 0.75 && rawMargin >= 0.25)
-      || (legalMass >= 0.82 && condP1 >= 0.80 && condMargin >= 0.30 && p1 >= 0.62 && p1 > maxIllegal + 0.15);
-  } else {
-    accepted = (p1 >= 0.72 && rawMargin >= 0.20)
-      || (legalMass >= 0.80 && condP1 >= 0.78 && condMargin >= 0.25 && p1 >= 0.58 && p1 > maxIllegal + 0.12);
-  }
-  if (!accepted) return null;
-  return { c1, p1, c2, p2 };
+export function decodeBoardSlot(probs, slot) {
+  if (!probs || probs.length < 15) return null;
+  const d = boardCandidates(probs, slot);
+  return boardAccepted(d, probs) ? d : null;
 }
 
 export function constrainedDecode21(handProbs, boardProbs) {
@@ -273,8 +250,9 @@ export function fuseDetailedReadings(detailedFrames) {
     const pA = frameProbs(fA, flatSlot);
     const pB = frameProbs(fB, flatSlot);
     if (!pA || !pB || pA.length < 15 || pB.length < 15) return true;
-    let maxDiff = 0;
-    for (let c = 0; c < 15; c++) {
+    const board = flatSlot >= 8;
+    let maxDiff = board ? Math.abs(ordinaryMass(pA) - ordinaryMass(pB)) : 0;
+    for (let c = board ? JOKER_CLASS_INDEX : 0; c < 15; c++) {
       const d = Math.abs(pA[c] - pB[c]);
       if (d > maxDiff) maxDiff = d;
     }
@@ -683,14 +661,8 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
             if (d) {
               fullPass.push({ probs: p, cls: d.c1, score: d.p1, d });
             }
-            const fp = foldBoardFaceMass(p, s);
-            let c1 = 0, p1 = -1, p2 = -1;
-            for (let c = 0; c < CARD_CLASSES.length; c++) {
-              const v = fp[c];
-              if (v > p1) { p2 = p1; p1 = v; c1 = c; }
-              else if (v > p2) { p2 = v; }
-            }
-            if ((c1 === s || c1 === JOKER_CLASS_INDEX || c1 === EMPTY_CLASS_INDEX) && p1 >= 0.52 && (p1 - p2) >= 0.20) {
+            const { c1, p1, p2 } = boardCandidates(p, s);
+            if (p1 >= 0.52 && p1 - p2 >= 0.20) {
               support.push({ probs: p, cls: c1, score: p1 });
             }
           }
@@ -757,7 +729,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
 
   const theirsPreds = Array.from({ length: 4 }, (_, i) => syncSlotPrediction(handPreds[i], reading.theirs[i], theirProbs[i]));
   const oursPreds = Array.from({ length: 4 }, (_, i) => syncSlotPrediction(handPreds[4 + i], reading.ours[i], ourProbs[i]));
-  const syncedBoardPreds = Array.from({ length: 13 }, (_, i) => syncSlotPrediction(boardPreds[i], reading.board[i], boardProbs[i]));
+  const syncedBoardPreds = Array.from({ length: 13 }, (_, i) => syncSlotPrediction(boardPreds[i], reading.board[i], boardProbs[i], i));
 
   const visualLockedSlots = new Set();
   if (chosenK >= 1 && chosenK <= 3) {
