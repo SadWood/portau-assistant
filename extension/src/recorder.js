@@ -25,6 +25,9 @@ export class MatchRecorder {
     this.steps = [];
     this.anomalies = [];
     this.hasAutoSavedCurrentMatch = false;
+    this.checkpointSteps = 0;
+    this.settlement = null;
+    this._lastKey = null;
   }
 
   recordStep({ reading, meta, lockedSlots, minConfidence, warning = null, warningSpec = null, correctedJokerSlot = null, now = new Date() }) {
@@ -101,20 +104,71 @@ export class MatchRecorder {
     return !this.hasAutoSavedCurrentMatch && this.steps.length >= minSteps;
   }
 
+  // The state machine already accepts manual corrections within one game.
+  // A score reset near the end can also be a misread, so check the board.
+  startsTrajectory(reading, isNewMatch) {
+    const last = this.steps.at(-1);
+    if (!last) return isNewMatch;
+    if (!isNewMatch && !this.settlement) return false;
+    if (last.board.some((c, i) => c !== "." && reading.board[i] === ".")) return true;
+    if (!reading.board.includes(".")) return false;
+    if (this.settlement) {
+      // The last captured step can be the opening deal of a game we lost sight of.
+      return ["board", "ours", "theirs"].some(key => last[key].some((c, i) => c !== reading[key][i]));
+    }
+    return last.board.filter(c => c === ".").length > 2;
+  }
+
+  shouldCheckpoint() {
+    const last = this.steps.at(-1);
+    return this.canAutoSaveCompleteMatch(4) && this.steps.length > this.checkpointSteps &&
+      last.board.filter(c => c === ".").length <= 2;
+  }
+
+  static scoreOutcome(ours, theirs) {
+    if (ours == null || theirs == null) return null;
+    return ours > theirs ? "win" : ours < theirs ? "loss" : "tie";
+  }
+
+  // A confirmed result outranks the board. Later partial readings may fill
+  // gaps, but must never change a complete pair or contradict the outcome.
+  mergeSettlement(info) {
+    const prior = this.settlement;
+    const result = {
+      outcome: info.outcome,
+      opponentName: info.opponentName || prior?.opponentName || null,
+      ourScore: info.ourScore ?? null,
+      theirScore: info.theirScore ?? null,
+    };
+    if (MatchRecorder.scoreOutcome(result.ourScore, result.theirScore) === result.outcome) return result;
+    if (prior) {
+      if (prior.outcome !== result.outcome) return prior;
+      result.ourScore = prior.ourScore ?? result.ourScore;
+      result.theirScore = prior.theirScore ?? result.theirScore;
+    }
+    const outcome = MatchRecorder.scoreOutcome(result.ourScore, result.theirScore);
+    if (outcome && outcome !== result.outcome) return prior ?? { ...result, ourScore: null, theirScore: null };
+    const last = this.steps.at(-1);
+    if (last && !last.board.includes(".")) {
+      const ours = result.ourScore ?? last.ourScore;
+      const theirs = result.theirScore ?? last.theirScore;
+      if (MatchRecorder.scoreOutcome(ours, theirs) === result.outcome) {
+        return { ...result, ourScore: ours, theirScore: theirs };
+      }
+    }
+    return result;
+  }
+
   buildReport({ trigger = "manual", settlement = null, note = null, now = new Date(), lang = CONTRACT_LANG } = {}) {
     if (this.steps.length === 0 && this.anomalies.length === 0 && !settlement) {
       throw new Error(t("rec.noData", {}, lang));
     }
     const last = this.steps[this.steps.length - 1] ?? null;
-    const finalOurScore = settlement?.ourScore ?? settlement?.finalOurScore ?? last?.ourScore ?? null;
-    const finalTheirScore = settlement?.theirScore ?? settlement?.finalTheirScore ?? last?.theirScore ?? null;
+    const finalOurScore = settlement?.ourScore ?? settlement?.finalOurScore ?? (settlement ? null : last?.ourScore ?? null);
+    const finalTheirScore = settlement?.theirScore ?? settlement?.finalTheirScore ?? (settlement ? null : last?.theirScore ?? null);
 
-    let outcome = "unfinished";
-    if (settlement?.outcome) {
-      outcome = settlement.outcome;
-    } else if (last && !last.board.includes(".") && finalOurScore !== null && finalTheirScore !== null) {
-      outcome = finalOurScore > finalTheirScore ? "win" : finalOurScore < finalTheirScore ? "loss" : "tie";
-    }
+    const outcome = settlement?.outcome ?? (last && !last.board.includes(".")
+      ? MatchRecorder.scoreOutcome(finalOurScore, finalTheirScore) : null) ?? "unfinished";
 
     const ourTradeCount = this.steps.filter((s) => s.inferredActor === "ours" && isTradeOne(s.inferredActionData)).length;
     const theirTradeCount = this.steps.filter((s) => s.inferredActor === "theirs" && isTradeOne(s.inferredActionData)).length;
@@ -129,7 +183,7 @@ export class MatchRecorder {
     const report = {
       schemaVersion: 2,
       lang,
-      appVersion: "1.0.6-ext",
+      appVersion: (globalThis.chrome?.runtime?.getManifest?.().version ?? "1.0.9") + "-ext",
       matchID: this.matchID,
       startedAt: this.startedAt.toISOString(),
       savedAt: now.toISOString(),
@@ -151,7 +205,7 @@ export class MatchRecorder {
       anomalies: this.anomalies.map((a) => ({ ...a, detailText: a.detailSpec ? resolve(a.detailSpec, lang) : a.detail })),
     };
 
-    if (trigger.startsWith("auto_")) this.hasAutoSavedCurrentMatch = true;
+    if (trigger.startsWith("auto_") && trigger !== "auto_interrupted") this.hasAutoSavedCurrentMatch = true;
     const ourLabel = finalOurScore ?? "x";
     const theirLabel = finalTheirScore ?? "x";
     const stem = `${fileStamp(now)}_${outcome}_${ourLabel}-${theirLabel}`;

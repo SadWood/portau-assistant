@@ -7,7 +7,15 @@ import * as state from "../extension/src/state_machine.js";
 
 // Without evidence of a cropped card row, preserve the centered 16:9 fit.
 for (const [w, h, x, y] of [[1600, 900, 0, 0], [1640, 900, 20, 0], [1600, 1000, 0, 50]]) {
-  assert.deepEqual(detectViewport(new Uint8Array(w * h * 4).fill(95), w, h), { x, y, w: 1600, h: 900 });
+  const vp = detectViewport(new Uint8Array(w * h * 4).fill(95), w, h);
+  assert.deepEqual(vp, { x, y, w: 1600, h: 900, ...(x ? { hudOffsetX: x } : {}) });
+}
+// At half resolution the window title may be less than 12 pixels high.
+{
+  const w = 1280, h = 720;
+  const pixels = new Uint8Array(w * h * 4).fill(230);
+  pixels.fill(40, 11 * w * 4, (h - 25) * w * 4);
+  assert.deepEqual(detectViewport(pixels, w, h), { x: 32, y: 11, w: 1216, h: 684, hudOffsetX: 32 });
 }
 
 const reading = { board: [..."..3.....9...."], ours: ["A", "2", "Q", "K"], theirs: ["4", "5", "6", "7"] };

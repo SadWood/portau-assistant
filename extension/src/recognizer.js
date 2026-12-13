@@ -376,7 +376,7 @@ function packBatch(patches) {
   return buf;
 }
 
-export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []) {
+export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = [], confirmSettlement = null) {
   const vp = detectViewport(rgba, w, h);
   let chosenK = detectOurHandLockedCount(rgba, w, h, vp);
   let chosenOurQuads = ourHandQuads(chosenK);
@@ -428,10 +428,14 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   const boardKnown = boardPreds.filter((p) => p.label !== "?").length;
   const preUnknownTotal = handPreds.filter((p) => p.label === "?").length + (13 - boardKnown);
 
+  // A results screen can look like an empty board. Confirm it before spending
+  // the live frame's lifetime searching for hands that are no longer there.
+  const settled = handPreds.every(p => p.label === "?") && confirmSettlement?.(vp);
+
   // Fallback layout search across candidate k in {0,1,2,3}
   const initialOurPreds = handPreds.slice(4, 8);
   const needsLayoutFallback = (boardKnown >= 8 || preUnknownTotal <= 14) && initialOurPreds.some((p) => p.label === "?" || p.confidence < 0.85);
-  if (needsLayoutFallback) {
+  if (!settled && needsLayoutFallback) {
     const otherKs = [0, 1, 2, 3].filter((k) => k !== chosenK);
     const candByK = {};
     const batchPatches = [];
@@ -489,7 +493,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   let reading = constrainedDecode21(allProbs.slice(0, 8), allProbs.slice(8, 21));
   let { uHand: unknownHandIndices, uBoard: unknownBoardIndices, total: unknownTotal } = collectUnknownIndices(reading);
 
-  if (unknownTotal > 0 && unknownTotal <= 14) {
+  if (!settled && unknownTotal > 0 && unknownTotal <= 14) {
     // Stage 0: On-demand dim-card white-point exposure compensation
     const dimSlots = [];
     const dimPatches = [];
@@ -756,8 +760,14 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   };
 }
 
+function sideViewport(vp, side) {
+  if (!vp.hudOffsetX) return vp;
+  const x = side === "left" ? vp.x - vp.hudOffsetX : vp.x + vp.hudOffsetX;
+  return { x, y: vp.y, w: vp.w, h: vp.h };
+}
+
 export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
-  const crop = cropScoreGray(rgba, w, h, vp, 105, ry, 155, 56);
+  const crop = cropScoreGray(rgba, w, h, sideViewport(vp, "left"), 105, ry, 155, 56);
   const stride = DIGIT_W * DIGIT_H;
 
   const topPred = (p) => {
@@ -853,7 +863,7 @@ function classifyUIProbs(p, minConf = 0.70, minMargin = 0.25) {
   return { label: UI_CLASSES[c1], confidence: p1 };
 }
 
-function extractBandTextBoxes(luma, W, H, yStart, yEnd) {
+function extractBandTextBoxes(luma, W, H, yStart, yEnd, maxVGap = Math.max(2, Math.round(H * 0.008))) {
   const y0B = Math.max(0, yStart);
   const y1B = Math.min(H, yEnd);
   const bandH = y1B - y0B;
@@ -888,7 +898,6 @@ function extractBandTextBoxes(luma, W, H, yStart, yEnd) {
   }
   if (activeTotal / (W * bandH) > 0.35) return [];
 
-  const maxVGap = Math.max(2, Math.round(H * 0.008));
   const minH = Math.max(6, Math.round(H * 0.015));
   const rowBands = [];
   let inBand = false, ra = 0, gap = 0;
@@ -1067,24 +1076,43 @@ export function recognizeSettlement(rgba, w, h, digitModel, uiModel, viewport = 
   if (W < 40 || H < 40) return null;
 
   const bannerBoxes = extractBandTextBoxes(luma, W, H, 0, Math.floor(H * 0.32));
-  const midBoxes = extractBandTextBoxes(luma, W, H, Math.floor(H * 0.48), Math.floor(H * 0.85));
+  // Side ornaments distort the large title when resized as plain text.
+  // Require the next-game button and two aligned scores in this layout.
+  const decorated = bannerBoxes.some(b => b.cy < 0.25 && Math.abs(b.cx - 0.5) < 0.1 &&
+    b.xb - b.xa > W * 0.32 && b.yb - b.ya > H * 0.075);
+  // Descenders in player names may end just two pixels above the score.
+  const midBoxes = decorated
+    ? extractBandTextBoxes(luma, W, H, Math.floor(H * 0.68), Math.floor(H * 0.85), 0)
+    : extractBandTextBoxes(luma, W, H, Math.floor(H * 0.48), Math.floor(H * 0.85));
   const btnBoxes = extractBandTextBoxes(luma, W, H, Math.floor(H * 0.76), H);
 
   const uiCands = [];
   for (const b of bannerBoxes) {
-    if (b.cy < 0.30) uiCands.push({ role: "banner", box: b });
+    if (!decorated && b.cy < 0.30) uiCands.push({ role: "banner", box: b });
   }
   for (const b of btnBoxes) {
-    if (b.cy > 0.78) uiCands.push({ role: "btn", box: b });
+    if (b.cy <= 0.78 || (decorated && Math.abs(b.cx - 0.5) > 0.1)) continue;
+    if (decorated && b.xb - b.xa > W * 0.32 && b.yb - b.ya > H * 0.05) {
+      // On scaled captures the bright frame overwhelms the centered label.
+      const dx = Math.round((b.xb - b.xa) * 0.27);
+      const dy = Math.round((b.yb - b.ya) * 0.27);
+      uiCands.push({ role: "btn", box: { xa: b.xa + dx, xb: b.xb - dx, ya: b.ya + dy, yb: b.yb - dy } });
+    } else {
+      uiCands.push({ role: "btn", box: b });
+    }
   }
 
   let ourScore = null;
+  let ourScoreCy = null;
   let theirScore = null;
   let theirScoreCy = null;
   for (const b of midBoxes) {
     if (b.cx < 0.48 && ourScore === null) {
       const sc = decodeSettlementScoreBox(luma, W, b, digitModel);
-      if (sc !== null) ourScore = sc;
+      if (sc !== null) {
+        ourScore = sc;
+        ourScoreCy = b.cy;
+      }
     } else if (b.cx > 0.52) {
       const sc = decodeSettlementScoreBox(luma, W, b, digitModel);
       if (sc !== null && theirScore === null) {
@@ -1095,6 +1123,8 @@ export function recognizeSettlement(rgba, w, h, digitModel, uiModel, viewport = 
       }
     }
   }
+
+  if (decorated && (ourScore === null || theirScore === null || Math.abs(ourScoreCy - theirScoreCy) > 0.02)) return null;
 
   let bannerOutcome = null;
   let bannerBestP = -1;
@@ -1153,15 +1183,16 @@ export function recognizeSettlement(rgba, w, h, digitModel, uiModel, viewport = 
   };
 }
 
-export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, uiModel = null) {
+export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, uiModel = null, checkedSettlement) {
   const vp = viewport ?? detectViewport(rgba, w, h);
   const theirRes = decodeScoreRegion(rgba, w, h, vp, 168, digitModel);
   const ourRes = decodeScoreRegion(rgba, w, h, vp, 822, digitModel);
 
-  const ourGlow = cyanGlowEnergy(rgba, w, h, vp, 44, 915, 36, 65)
-    + cyanGlowEnergy(rgba, w, h, vp, 222, 915, 36, 65);
-  const oppGlow = cyanGlowEnergy(rgba, w, h, vp, 44, 260, 36, 65)
-    + cyanGlowEnergy(rgba, w, h, vp, 222, 260, 36, 65);
+  const left = sideViewport(vp, "left");
+  const ourGlow = cyanGlowEnergy(rgba, w, h, left, 44, 915, 36, 65)
+    + cyanGlowEnergy(rgba, w, h, left, 222, 915, 36, 65);
+  const oppGlow = cyanGlowEnergy(rgba, w, h, left, 44, 260, 36, 65)
+    + cyanGlowEnergy(rgba, w, h, left, 222, 260, 36, 65);
 
   let glowTurn = "unknown";
   if (ourGlow > oppGlow + 0.015 && ourGlow > 0.025) {
@@ -1177,9 +1208,9 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
   if (uiModel) {
     const stride = TEXT_W * TEXT_H;
     const batch = new Float32Array(3 * stride);
-    batch.set(cropTextPatch64x24(rgba, w, h, vp, 95, 376, 175, 58), 0);
-    batch.set(cropTextPatch64x24(rgba, w, h, vp, 95, 1030, 175, 58), stride);
-    batch.set(cropTextPatch64x24(rgba, w, h, vp, 1550, 1015, 390, 60), 2 * stride);
+    batch.set(cropTextPatch64x24(rgba, w, h, left, 95, 376, 175, 58), 0);
+    batch.set(cropTextPatch64x24(rgba, w, h, left, 95, 1030, 175, 58), stride);
+    batch.set(cropTextPatch64x24(rgba, w, h, sideViewport(vp, "right"), 1550, 1015, 390, 60), 2 * stride);
     const uiProbs = runModel(uiModel, batch, 3, 1);
 
     const oppPred = classifyUIProbs(uiProbs[0], 0.65, 0.25);
@@ -1217,7 +1248,13 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
   const boardKnown = reading?.board?.filter((x) => x !== "?").length ?? 0;
   const handsKnown = [...(reading?.ours ?? []), ...(reading?.theirs ?? [])].filter((x) => x !== "?").length;
   const inGame = hasUISignals && boardKnown >= 10 && handsKnown >= 6;
-  const settlement = (!inGame && uiModel) ? recognizeSettlement(rgba, w, h, digitModel, uiModel, vp) : null;
+  let settlement = null;
+  if (!inGame && uiModel) {
+    // A null result from the early check also belongs to this frame.
+    settlement = checkedSettlement === undefined
+      ? recognizeSettlement(rgba, w, h, digitModel, uiModel, vp)
+      : checkedSettlement;
+  }
 
   return {
     inGame,

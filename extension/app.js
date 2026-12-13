@@ -384,9 +384,13 @@ function maybeSpeakPrompt(voicePrompt, sig, force = false) {
 }
 
 function loadSavedMatches() {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      chrome.storage.local.get([STORAGE_KEY], (res) => resolve(res[STORAGE_KEY] ?? []));
+      chrome.storage.local.get([STORAGE_KEY], (res) => {
+        const error = chrome.runtime?.lastError;
+        if (error) reject(new Error(error.message));
+        else resolve(res[STORAGE_KEY] ?? []);
+      });
     } else {
       try {
         resolve(JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"));
@@ -399,9 +403,13 @@ function loadSavedMatches() {
 
 function storeSavedMatches(items) {
   const capped = items.slice(0, 40);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
-      chrome.storage.local.set({ [STORAGE_KEY]: capped }, resolve);
+      chrome.storage.local.set({ [STORAGE_KEY]: capped }, () => {
+        const error = chrome.runtime?.lastError;
+        if (error) reject(new Error(error.message));
+        else resolve();
+      });
     } else {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(capped));
       resolve();
@@ -472,10 +480,51 @@ async function bindLocalDirectory() {
   }
 }
 
-async function persistMatchReport(trigger, note = null, settlement = null) {
+let reportWrites = Promise.resolve();
+function queueReportWrite(operation) {
+  const write = reportWrites.then(operation);
+  // The caller handles the error. Keep the queue usable for the next save.
+  reportWrites = write.catch(() => {});
+  return write;
+}
+
+async function persistMatchReport(trigger, note = null, settlement = null, closing = false) {
+  // Snapshot before the first await. Stopping capture can start a new game
+  // while the previous storage read is still pending.
+  if (trigger === "manual") settlement ??= recorder.settlement;
+  const priorSaved = recorder.hasAutoSavedCurrentMatch;
   const built = recorder.buildReport({ trigger, settlement, note, lang: getLang() });
+  const draft = trigger === "auto_interrupted" && !closing;
+  try {
+    await queueReportWrite(() => writeReport(built, trigger, draft));
+  } catch (err) {
+    if (trigger !== "manual" && recorder.matchID === built.report.matchID) recorder.hasAutoSavedCurrentMatch = priorSaved;
+    throw err;
+  }
+  if (recorder.matchID === built.report.matchID) {
+    if (draft) recorder.checkpointSteps = built.report.totalSteps;
+    if (closing) recorder.hasAutoSavedCurrentMatch = true;
+  }
+  return built;
+}
+
+async function writeReport(built, trigger, draft) {
   const list = await loadSavedMatches();
+  const auto = trigger.startsWith("auto_");
+  if (trigger === "auto_board_full" || (trigger === "auto_settlement" &&
+      (built.report.finalOurScore == null || built.report.finalTheirScore == null))) built.stem = built.report.matchID;
+  const index = auto ? list.findIndex(item => item.autoMatchID === built.report.matchID) : -1;
+  if (index >= 0) {
+    const [prior] = list.splice(index, 1);
+    // A full-board save may already have been exported. Update that same file.
+    if (prior.finalized) built.stem = prior.stem;
+  }
+  // Manual copies and automatic exports can share the same second and score.
+  const stem = built.stem;
+  for (let n = 2; list.some(item => item.stem === built.stem); n++) built.stem = `${stem}_${n}`;
   list.unshift({
+    autoMatchID: auto ? built.report.matchID : null,
+    finalized: !draft,
     stem: built.stem,
     outcome: built.report.outcome,
     opponentName: built.report.opponentName,
@@ -487,15 +536,32 @@ async function persistMatchReport(trigger, note = null, settlement = null) {
     jsonText: built.jsonText,
   });
   await storeSavedMatches(list);
-  built.syncedDirName = await syncReportToBoundDir(built, trigger === "manual");
+  if (!draft) built.syncedDirName = await syncReportToBoundDir(built, trigger === "manual");
   await renderRecordsList();
-  return built;
+}
+
+// A late result replaces the local checkpoint. Only export an incomplete
+// game when capture stops or a different trajectory begins.
+async function flushInterruptedMatch() {
+  if (!$("chk-autorecord")?.checked || !recorder.canAutoSaveCompleteMatch(3)) return;
+  try {
+    if (recorder.settlement) await persistMatchReport("auto_settlement", null, recorder.settlement);
+    else await persistMatchReport("auto_interrupted", null, null, true);
+  } catch (err) {
+    setStatus(msg("status.saveFail", { err: err.message }));
+  }
 }
 
 async function renderRecordsList() {
   const el = $("records-list");
   if (!el) return;
-  const list = await loadSavedMatches();
+  let list;
+  try {
+    list = await loadSavedMatches();
+  } catch (err) {
+    el.textContent = tr("records.loadFail", { err: err.message });
+    return;
+  }
   if (!list.length) {
     el.textContent = tr("records.empty");
     return;
@@ -1438,7 +1504,7 @@ async function evaluateAndRender({
 function settlementTitle(outcome, opponentName, ourScore, theirScore) {
   return msg("settle.title", {
     outcome: msg(["win", "loss", "tie"].includes(outcome) ? `settle.${outcome}` : "settle.generic"),
-    opp: opponentName === "house" ? msg("opp.house") : opponentName,
+    opp: opponentName === "house" ? msg("opp.house") : opponentName || msg("rec.unknownOpp"),
     ours: ourScore ?? "?",
     theirs: theirScore ?? "?",
   });
@@ -1561,26 +1627,19 @@ async function pollOnce() {
         manualGuardRawSig = null;
         lastSpokenSig = null;
 
-        const settlementInfo = {
-          ...meta.settlement,
-          opponentName: meta.settlement.opponentName || "house",
-          ourScore: meta.settlement.ourScore ?? acceptedMeta?.ourScore ?? null,
-          theirScore: meta.settlement.theirScore ?? acceptedMeta?.theirScore ?? null,
-        };
+        const settlementInfo = recorder.mergeSettlement(meta.settlement);
         const heroTitle = settlementTitle(settlementInfo.outcome, settlementInfo.opponentName, settlementInfo.ourScore, settlementInfo.theirScore);
         const settleSig = `${settlementInfo.outcome}|${settlementInfo.ourScore}:${settlementInfo.theirScore}|${settlementInfo.opponentName}`;
 
         if (lastHandledSettlementSig !== settleSig) {
-          lastHandledSettlementSig = settleSig;
           let savedInfo = null;
-          if ($("chk-autorecord")?.checked && !recorder.hasAutoSavedCurrentMatch) {
-            try {
-              savedInfo = await persistMatchReport("auto_settlement", null, settlementInfo);
-            } catch {}
+          if ($("chk-autorecord")?.checked && recorder.steps.length > 0) {
+            savedInfo = await persistMatchReport("auto_settlement", null, settlementInfo);
             if (stamp !== revision) return;
           }
+          lastHandledSettlementSig = settleSig;
+          if (recorder.steps.length) recorder.settlement = settlementInfo;
           stateMachine.resetMatch();
-          recorder.startNewMatch();
           acceptedRead = null;
           acceptedMeta = null;
           resetCache = true;
@@ -1635,9 +1694,8 @@ async function pollOnce() {
       manualGuardRawSig = null;
       lastSpokenSig = null;
 
-      const wasNearEnd = (stateMachine.lastCommitted?.reading.board.filter((c) => c !== ".").length ?? 0) >= 11;
-      if ($("chk-autorecord")?.checked && recorder.canAutoSaveCompleteMatch(4) && wasNearEnd) {
-        await persistMatchReport("auto_settlement").catch(() => {});
+      if ($("chk-autorecord")?.checked && recorder.shouldCheckpoint()) {
+        await persistMatchReport("auto_interrupted");
         if (stamp !== revision) return;
         setStatus(msg("status.matchOverSaved"));
       } else if (lastSettlementBanner) {
@@ -1645,13 +1703,7 @@ async function pollOnce() {
       } else {
         setStatus(msg("status.noGame"));
       }
-      if (wasNearEnd) {
-        stateMachine.resetMatch();
-        recorder.startNewMatch();
-        acceptedRead = null;
-        acceptedMeta = null;
-        resetCache = true;
-      }
+      resetCache = true;
       if (lastSettlementBanner) {
         renderVisualBoard({
           reading: lastReading,
@@ -1790,11 +1842,16 @@ async function pollOnce() {
     acceptedRead = reading;
     acceptedMeta = meta;
     lastReading = reading;
-    if (outcome.isNewMatch) {
+    if (recorder.startsTrajectory(reading, outcome.isNewMatch)) {
       latchedAdvice = null;
       lastSpokenSig = null;
+      // The old report is already snapshotted. Don't stall a new deal on storage.
+      void flushInterruptedMatch();
       recorder.startNewMatch();
       resetCache = true;
+    } else if (recorder.settlement && (reading.board.includes(".") || !recorder.steps.at(-1)?.board.includes("."))) {
+      // Ignore residual frames from a game already settled.
+      return;
     }
 
     const stepIdx = recorder.recordStep({
@@ -1812,22 +1869,28 @@ async function pollOnce() {
     if (!reading.board.includes(".")) {
       latchedAdvice = null;
       lastSpokenSig = null;
-      if ($("chk-autorecord")?.checked && recorder.canAutoSaveCompleteMatch(3) && meta.ourScore !== null && meta.theirScore !== null) {
+      if (recorder.settlement) recorder.settlement = recorder.mergeSettlement(recorder.settlement);
+      if ($("chk-autorecord")?.checked && recorder.settlement) {
+        await persistMatchReport("auto_settlement", null, recorder.settlement);
+        if (stamp !== revision) return;
+      } else if ($("chk-autorecord")?.checked && recorder.steps.length >= 3 && meta.ourScore !== null && meta.theirScore !== null) {
+        // The score can settle a few frames after the last card. Update the same review.
         const saved = await persistMatchReport("auto_board_full");
         if (stamp !== revision) return;
         setStatus(msg("status.boardFullSaved", { ours: meta.ourScore, theirs: meta.theirScore, stem: saved.stem }));
       }
-      const outKey = (meta.ourScore ?? 0) > (meta.theirScore ?? 0) ? "win" : (meta.ourScore ?? 0) === (meta.theirScore ?? 0) ? "tie" : "loss";
+      const { ourScore, theirScore, opponentName, outcome: result } = recorder.settlement ?? meta;
+      const outKey = result ?? MatchRecorder.scoreOutcome(ourScore, theirScore);
       renderVisualBoard({
         reading,
-        ourScore: meta.ourScore,
-        theirScore: meta.theirScore,
+        ourScore,
+        theirScore,
         turn: meta.turn,
         lockedSlots: outcome.lockedSlots,
         bannerBadge: msg("banner.boardFull.badge"),
-        bannerTitle: settlementTitle(outKey, "house", meta.ourScore, meta.theirScore),
+        bannerTitle: settlementTitle(outKey, opponentName, ourScore, theirScore),
         bannerDetail: msg("banner.boardFull.detail"),
-        themeOverride: `theme-settlement-${outKey}`,
+        themeOverride: outKey ? `theme-settlement-${outKey}` : null,
       });
       return;
     }
@@ -1898,6 +1961,7 @@ async function pollOnce() {
 }
 
 function stopCapture() {
+  void flushInterruptedMatch();
   clearPollLoop();
   invalidateSamples();
   closeCardPopover();
@@ -2182,8 +2246,12 @@ async function init() {
   });
 
   $("btn-clear-records").addEventListener("click", async () => {
-    await storeSavedMatches([]);
-    await renderRecordsList();
+    try {
+      await queueReportWrite(() => storeSavedMatches([]));
+      await renderRecordsList();
+    } catch (err) {
+      setStatus(msg("status.saveFail", { err: err.message }));
+    }
   });
 }
 

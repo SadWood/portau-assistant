@@ -1,6 +1,6 @@
 import { runModelCPU } from "./cnn.js";
 import { createWebGLCardRunner } from "./cnn_webgl.js";
-import { recognizeCards, recognizeMeta } from "./recognizer.js";
+import { recognizeCards, recognizeMeta, recognizeSettlement } from "./recognizer.js";
 
 export function createRecognizer({ cards, digits, ui }) {
   cards._gpuRunner = createWebGLCardRunner(cards, runModelCPU);
@@ -12,8 +12,12 @@ export function createRecognizer({ cards, digits, ui }) {
       cache = {};
       refreshAt = now + 2000;
     }
-    const det = recognizeCards(rgba, w, h, cards, cache, recheck);
-    const meta = recognizeMeta(rgba, w, h, det.reading, digits, det.viewport, ui);
+    let checkedSettlement;
+    const det = recognizeCards(rgba, w, h, cards, cache, recheck, viewport => {
+      checkedSettlement = recognizeSettlement(rgba, w, h, digits, ui, viewport);
+      return checkedSettlement?.ourScore != null && checkedSettlement.theirScore != null;
+    });
+    const meta = recognizeMeta(rgba, w, h, det.reading, digits, det.viewport, ui, checkedSettlement);
     return { det, meta };
   };
 }

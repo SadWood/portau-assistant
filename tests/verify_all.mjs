@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { PATCH_FLOATS, cardPatchChanged } from "../extension/src/geometry.js";
+import { PATCH_FLOATS, cardPatchChanged, detectViewport } from "../extension/src/geometry.js";
 import { loadFloat16Model } from "../extension/src/cnn.js";
 import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot, fuseDetailedReadings } from "../extension/src/recognizer.js";
 import {
@@ -112,6 +112,41 @@ function testModelsAndNegatives({ cardModel, digitModel, uiModel }) {
     assert.equal(meta.settlement, null, `${neg.name}: false settlement`);
   }
   console.log(`[PASS] 3 offline models load; ${negatives.length}/${negatives.length} blank/noise frames produce no false match`);
+}
+
+// A wide game centers the cards but keeps the scores beside the left edge.
+// Draw two-digit scores with a small test font, using the real digit model.
+function testWindowScores({ digitModel }) {
+  const glyphs = {
+    1: ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    7: ["11111", "00001", "00010", "00100", "00100", "01000", "01000"],
+    8: ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+  };
+  for (const [extra, border, top, bottom] of [[104, 0, 0, 0], [104, 12, 20, 40], [0, 52, 0, 0]]) {
+    const w = 2048 + extra + 2 * border, h = 1152 + top + bottom;
+    const rgba = new Uint8Array(w * h * 4).fill(230);
+    for (let y = top; y < top + 1152; y++) {
+      rgba.fill(0, y * w * 4, (y + 1) * w * 4);
+      rgba.fill(35, (y * w + border) * 4, ((y + 1) * w - border) * 4);
+    }
+    for (const [y, digits] of [[143, "17"], [797, "18"]]) {
+      [...digits].forEach((digit, i) => glyphs[digit].forEach((row, r) => {
+        for (let c = 0; c < row.length; c++) {
+          if (row[c] === "0") continue;
+          for (let k = 0; k < 3; k++) {
+            const offset = ((top + y + 3 * r + k) * w + border + 145 + 18 * i + 3 * c) * 4;
+            rgba.fill(245, offset, offset + 12);
+          }
+        }
+      }));
+    }
+    const vp = detectViewport(rgba, w, h);
+    assert.deepEqual([vp.x, vp.y, vp.w, vp.h], [border + extra / 2, top, 2048, 1152]);
+    const meta = recognizeMeta(rgba, w, h, null, digitModel, vp);
+    assert.deepEqual([meta.theirScore, meta.ourScore], [17, 18], `game width ${w}, border ${border}`);
+    assert.ok(meta.minDigitConfidence > 0.90);
+  }
+  console.log("[PASS] two-digit scores in wide windows, desktop frames and pillarboxed games");
 }
 
 // ---------------------------------------------------------------------------
@@ -799,6 +834,8 @@ function main() {
   execFileSync(process.execPath, [path.join(__dirname, "live.mjs")], { stdio: "inherit" });
   const models = loadAssets();
   testModelsAndNegatives(models);
+  testWindowScores(models);
+  execFileSync(process.execPath, [path.join(__dirname, "recording.mjs")], { stdio: "inherit" });
   testSearchV2Parity();
   testGoldenVectors();
   testStateMachineAndRecorder();

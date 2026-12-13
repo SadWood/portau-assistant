@@ -67,7 +67,9 @@ The assistant starts in Simplified Chinese if your browser is set to Chinese, an
 
 ### Saved reviews
 
-The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** to download each review as `.md` or `.json`. If you use **Link folder**, the assistant writes both files into that folder on each save. Without a linked folder, **Save match** downloads the `.md` immediately.
+With **Auto-record** on, a brief interruption near the end of a match saves a draft in the browser. When the result screen appears, the assistant updates the same review with the confirmed scores. Unconfirmed final scores and opponents stay unknown. If you start another match or stop sharing, the assistant also saves unfinished matches with at least three recorded steps.
+
+The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** to download each review as `.md` or `.json`. If you use **Link folder**, the assistant writes both files to that folder when it finalizes the review. **Save match** creates a separate copy and downloads the `.md` immediately if no folder is linked.
 
 ## Privacy
 

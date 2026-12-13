@@ -58,9 +58,10 @@ export function detectViewport(rgba, w, h) {
   const xStart = Math.floor(w / 4);
   const xEnd = Math.floor((3 * w) / 4);
   const scanH = Math.min(140, Math.floor(h / 4));
+  const minBarHeight = Math.max(6, Math.min(12, Math.round(h * 0.01)));
   let consec = 0;
 
-  for (let y = 0; y < scanH; y++) {
+  const isLightBarRow = (y) => {
     let bright = 0;
     let samples = 0;
     for (let x = xStart; x < xEnd; x += 8) {
@@ -71,20 +72,31 @@ export function detectViewport(rgba, w, h) {
       if (lo > 180 && hi - lo < 40) bright++;
       samples++;
     }
-    if (samples > 0 && bright / samples > 0.65) {
+    return samples > 0 && bright / samples > 0.65;
+  };
+
+  for (let y = 0; y < scanH; y++) {
+    if (isLightBarRow(y)) {
       consec++;
       topBar = y + 1;
-    } else if (consec >= 10) {
+    } else if (consec >= minBarHeight) {
       break;
     } else if (y > 16) {
       topBar = 0;
       break;
     }
   }
-  if (topBar < 12) topBar = 0;
+  if (consec < minBarHeight || topBar === scanH) topBar = 0;
+
+  // A full desktop capture can include both the title bar and a light taskbar.
+  let bottomBar = 0;
+  if (topBar) {
+    while (bottomBar < scanH && isLightBarRow(h - 1 - bottomBar)) bottomBar++;
+    if (bottomBar < minBarHeight || bottomBar === scanH) bottomBar = 0;
+  }
 
   let minY = topBar;
-  let maxY = h - 1;
+  let maxY = h - bottomBar - 1;
   let minX = 0;
   let maxX = w - 1;
 
@@ -109,9 +121,9 @@ export function detectViewport(rgba, w, h) {
     return total > 0 && dark / total > 0.92;
   };
 
-  const maxTrimY = Math.floor((h - topBar) / 4);
+  const maxTrimY = Math.floor((h - topBar - bottomBar) / 4);
   while (minY < topBar + maxTrimY && rowIsBlack(minY)) minY++;
-  while (maxY > h - 1 - maxTrimY && maxY > minY && rowIsBlack(maxY)) maxY--;
+  while (maxY > h - bottomBar - 1 - maxTrimY && maxY > minY && rowIsBlack(maxY)) maxY--;
   const maxTrimX = Math.floor(w / 4);
   while (minX < maxTrimX && colIsBlack(minX)) minX++;
   while (maxX > w - 1 - maxTrimX && maxX > minX && colIsBlack(maxX)) maxX--;
@@ -148,6 +160,9 @@ export function detectViewport(rgba, w, h) {
         return { x: minX, y: minY, w: cw, h: fullHeight };
       }
     }
+    // Only the table is centered. Side controls stay against the game edges,
+    // inside any black bars that were removed above.
+    return { x: vx, y: vy, w: vw, h: vh, hudOffsetX: vx - minX };
   } else if (ch > (cw * 9) / 16 + 2) {
     vh = (cw * 9) / 16;
     vy += (ch - vh) * 0.5;
