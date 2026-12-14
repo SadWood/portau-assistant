@@ -4,8 +4,10 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadFloat16Model } from "../extension/src/cnn.js";
+import { createRecognizer, drawSourceRGBA } from "../extension/src/vision.js";
+import { detectViewport } from "../extension/src/geometry.js";
 import { MatchStateMachine, slotsToRecheck } from "../extension/src/state_machine.js";
-import { recognizeCards, recognizeMeta, fuseDetailedReadings } from "../extension/src/recognizer.js";
+import { recognizeCards, recognizeMeta, recognizeSettlement, fuseDetailedReadings } from "../extension/src/recognizer.js";
 
 function model(name) {
   const base = new URL("../extension/assets/", import.meta.url);
@@ -15,6 +17,7 @@ function model(name) {
 }
 
 const cards = model("card"), digits = model("digit"), ui = model("ui");
+const demos = [];
 for (const [name, board, ours, theirs, ourScore, theirScore] of [
   ["full-panel", ".....**.9....", ["10", "Joker", "Q", "Joker"], ["A", "K", "J", "8"], 2, 4],
   ["mini-capsule", "A....***9....", ["10", "Joker", "7", "6"], ["K", "J", "5", "4"], 8, 5],
@@ -35,6 +38,8 @@ for (const [name, board, ours, theirs, ourScore, theirScore] of [
   assert.deepEqual(reading, { board: [...board], ours, theirs });
   assert.ok(minDigitConfidence >= 0.55 && minDigitConfidence <= 1);
   assert.deepEqual(meta, { inGame: true, ourScore, theirScore, turn: "ours", settlement: null });
+  // Both README captures have lost the bottom 25 px of a 1600 x 900 game.
+  demos.push({ rgba: Buffer.concat([buf, Buffer.alloc(1600 * 25 * 4, 32)]), w: 1600, h: 900, reading, meta });
   // Both demo images have a Joker in slot 6. Inject only the old mistake,
   // then use five fresh model runs on the real board patches to correct it.
   const sm = new MatchStateMachine();
@@ -48,3 +53,170 @@ for (const [name, board, ours, theirs, ourScore, theirScore] of [
   assert.deepEqual(sm.lastCommitted.reading, reading);
   console.log("[PASS]", name, viewport, "and Joker correction");
 }
+
+function scale(src, w, h) {
+  if (src.w === w && src.h === h) return src;
+  const rgba = execFileSync("ffmpeg", ["-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba",
+    "-s", src.w + "x" + src.h, "-i", "pipe:0", "-frames:v", "1", "-vf", "scale=" + w + ":" + h + ":flags=bilinear",
+    "-pix_fmt", "rgba", "-f", "rawvideo", "-"], { input: src.rgba, maxBuffer: w * h * 4 + 1024 });
+  assert.equal(rgba.length, w * h * 4);
+  return { rgba, w, h };
+}
+
+// Compose independent screen layouts from public pixels. Move both portraits,
+// their scores and status labels, and the bottom-right control together.
+function compose(src, w, h, layout, edge = false, background = 32) {
+  const out = { w, h, rgba: Buffer.alloc(w * h * 4, background) };
+  const table = layout === "stretch" ? scale(src, w, h)
+    : layout === "height" ? scale(src, Math.round(h * 16 / 9), h)
+    : scale(src, w, Math.round(w * 9 / 16));
+  const dx = Math.round((w - table.w) / 2), dy = Math.round((h - table.h) / 2);
+  const copy = (x0, y0, x1, y1, x, y, erase = false) => {
+    const left = Math.max(x0, -x), right = Math.min(x1, w - x);
+    for (let r = y0; r < y1; r++) {
+      const start = ((r + y) * w + left + x) * 4;
+      const offset = (r * table.w + left) * 4;
+      const length = (right - left) * 4;
+      if (erase) out.rgba.fill(background, start, start + length);
+      else table.rgba.copy(out.rgba, start, offset, offset + length);
+    }
+  };
+  copy(0, 0, table.w, table.h, dx, dy);
+  if (edge) {
+    // The bottom-right control can overlap the lower border by a few pixels.
+    for (const [l, t, r, b] of [[0, 85, 250, 315], [0, 585, 250, 840], [1160, 585, 1600, 855]]) {
+      const rect = [l, t, r, b].map(v => Math.round(v * table.w / 1600));
+      copy(...rect, dx, dy, true);
+      copy(...rect, l ? w - table.w : 0, t > 450 ? h - table.h : 0);
+    }
+  }
+  return out;
+}
+
+const recognize = createRecognizer({ cards, digits, ui });
+function checkGame(input, expected, name) {
+  const { det, meta: { minDigitConfidence, ...meta } } = recognize(input);
+  assert.deepEqual(det.reading, expected.reading, name + " cards");
+  assert.deepEqual(meta, expected.meta, name);
+  assert.ok(minDigitConfidence >= 0.55, name + " confidence");
+}
+
+// Use the actual frame sizing and recognizer. FFmpeg supplies the 2D canvas
+// resampling in Node, where neither VideoFrame nor OffscreenCanvas exists.
+globalThis.OffscreenCanvas = class {
+  getContext(type) {
+    assert.equal(type, "2d");
+    return {
+      canvas: this,
+      drawImage(source, x, y, w, h) {
+        assert.deepEqual([x, y, w, h], [0, 0, this.canvas.width, this.canvas.height]);
+        this.data = scale(source, w, h).rgba;
+      },
+      getImageData() { return { data: this.data }; },
+    };
+  }
+};
+try {
+  for (const [w, h, layout, edge, sw, sh, demo, background] of [
+    [1920, 1200, "width", true, 1920, 1200, 0],
+    [1920, 1200, "width", true, 1920, 1200, 0, 15],
+    [2560, 1600, "height", true, 2048, 1280, 1],
+    [2560, 1080, "height", true, 2560, 1080, 0],
+    [3440, 1440, "height", false, 2752, 1152, 1],
+    [1920, 1200, "stretch", false, 1920, 1200, 1],
+    [3440, 1440, "stretch", false, 2752, 1152, 0],
+    [2560, 1600, "width", false, 2048, 1280, 0, 0],
+    [2560, 1080, "height", false, 2560, 1080, 1, 0],
+  ]) {
+    const name = `${w}x${h} ${layout} ${edge ? "edge HUD" : "inline HUD"}${background === 15 ? " on dark bars" : ""}`;
+    const src = demos[demo];
+    const input = compose(src, w, h, layout, edge, background);
+    checkGame(input, src, name);
+    const frame = drawSourceRGBA({ ...input, ...(demo ? { videoWidth: w, videoHeight: h } : { displayWidth: w, displayHeight: h }) });
+    assert.deepEqual([frame.w, frame.h], [sw, sh], name);
+    if (sw !== w || sh !== h) checkGame(frame, src, name + " sampled");
+    console.log("[PASS]", name, "->", sw, sh);
+  }
+} finally {
+  delete globalThis.OffscreenCanvas;
+}
+
+// A noisy scanline on the outer edge must not shift the whole table.
+for (const [w, h, layout, x, y] of [[2048, 1280, "width", 0, 64], [2752, 1152, "height", 352, 0]]) {
+  const input = compose(demos[0], w, h, layout, false, 0);
+  for (let i = 0; i < (y ? w : h); i += 32) {
+    for (let k = i; k < i + 16; k++) {
+      const offset = (y ? k : k * w + w - 1) * 4;
+      input.rgba.fill(4, offset, offset + 3);
+    }
+  }
+  const vp = detectViewport(input.rgba, w, h);
+  assert.deepEqual([vp.x, vp.y, vp.w, vp.h], [x, y, 2048, 1152]);
+  checkGame(input, demos[0], "noisy black bars " + w);
+}
+
+// Swap the two status panels so a fixed "ours" answer cannot pass. Wrap
+// the game in window chrome with different top and bottom heights.
+{
+  const src = { ...demos[0], rgba: Buffer.from(demos[0].rgba) };
+  for (let y = 90; y < 310; y++) {
+    const a = y * 1600 * 4, b = (y + 514) * 1600 * 4;
+    demos[0].rgba.copy(src.rgba, b, a, a + 250 * 4);
+    demos[0].rgba.copy(src.rgba, a, b, b + 250 * 4);
+  }
+  const game = compose(src, 1920, 1200, "width", true);
+  const rgba = Buffer.concat([Buffer.alloc(1920 * 30 * 4, 232), game.rgba, Buffer.alloc(1920 * 50 * 4, 232)]);
+  checkGame({ rgba, w: 1920, h: 1280 }, {
+    reading: src.reading, meta: { ...src.meta, ourScore: 4, theirScore: 2, turn: "theirs" },
+  }, "title bar + taskbar, opponent playing");
+}
+
+// No private result screenshots. Draw a small 平局 banner and use the
+// public 4 分 label on both sides. The dark textured background must not
+// be trimmed as a black bar, and scores alone must not signal a result.
+{
+  const tie = [
+    "............... ..#############",
+    ".#############. ..#...........#",
+    ".......#....... ..#...........#",
+    "..#....#....#.. ..#############",
+    "...#...#...#... ..#............",
+    "....#..#..#.... ..#############",
+    ".......#....... ..#...........#",
+    "############### ..#..#######..#",
+    ".......#....... ..#..#.....#..#",
+    ".......#....... ..#..#.....#..#",
+    ".......#....... .#...#######..#",
+    ".......#....... .#...#........#",
+    ".......#....... .#............#",
+    ".......#....... #..........###.",
+  ];
+  const w = 1600, h = 900, rgba = Buffer.alloc(w * h * 4, 26);
+  for (const x of [610, 950]) for (let y = 0; y < 27; y++) {
+    const src = ((108 + y) * w + 116) * 4;
+    demos[0].rgba.copy(rgba, ((560 + y) * w + x) * 4, src, src + 46 * 4);
+  }
+  for (let y = 740; y < h; y++) for (let x = 0; x < w; x += 40) {
+    const start = (y * w + x) * 4;
+    rgba.fill((x / 40) % 2 ? 3 : 13, start, start + 40 * 4);
+  }
+  assert.deepEqual(detectViewport(rgba, w, h), { x: 0, y: 0, w, h });
+  assert.equal(recognizeSettlement(rgba, w, h, digits, ui), null);
+  for (const [r, row] of tie.entries()) for (const [c, pixel] of [...row].entries()) {
+    if (pixel !== "#") continue;
+    for (let y = 0; y < 3; y++) {
+      const start = ((115 + 3 * r + y) * w + 755 + 3 * c) * 4;
+      rgba.fill(245, start, start + 12);
+    }
+  }
+  for (const [width, height, layout] of [[1920, 1200, "width"], [2048, 1280, "height"],
+    [2560, 1080, "height"], [2752, 1152, "stretch"]]) {
+    const frame = compose({ rgba, w, h }, width, height, layout);
+    const { meta } = recognize(frame);
+    assert.equal(meta.inGame, false);
+    assert.deepEqual(meta.settlement, {
+      outcome: "tie", ourScore: 4, theirScore: 4, opponentName: null, bannerOutcome: "tie",
+    }, `settlement ${width}x${height} ${layout}`);
+  }
+}
+console.log("[PASS] window chrome, opponent turn, dim results, two equal scores and no false settlement");

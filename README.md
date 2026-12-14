@@ -19,7 +19,7 @@ A free browser extension for Warframe's Portau card game. It reads the cards and
 
 ## Install
 
-You need Chrome or Edge 116 or newer, on Windows or macOS.
+Install the extension on the computer that runs the game. You need Chrome or Edge 116 or newer on Windows or macOS.
 
 1. Download this repository (green **Code** button → **Download ZIP**) and unzip it.
 2. Open `chrome://extensions` in Chrome, or `edge://extensions` in Edge.
@@ -45,7 +45,7 @@ You need Chrome or Edge 116 or newer, on Windows or macOS.
    The tip updates instantly.
 6. Turn on **Voice** to hear short tips when an on-device voice is available in the selected language. Leave **Auto-record** on to save a review when the match ends.
 
-Install the extension on the computer that runs the game.
+The assistant automatically adapts to **16:9, 16:10 and 21:9**. Share the full game window so the outermost cards, both portraits and both scores stay visible. The assistant ignores black bars and locates the table and the side controls independently.
 
 The assistant expects the House to play the card that scores the most points. If several cards score equally, it expects the House to play the leftmost one in its hand, even if it’s a Joker. The same hand order applies when more than one card can take back a Joker.
 
@@ -93,7 +93,9 @@ The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** 
 node tests/verify_all.mjs
 ```
 
-This runs offline with Node 22.7 or newer. It checks strategy, the examples in `tests/golden-vectors.json`, match tracking and review export, both languages, capture recovery, manual corrections, and the extension package. With FFmpeg installed, run `node tests/vision.mjs` to check the cards, scores, and turns in the two demo screenshots above.
+This runs offline with Node 22.7 or newer. It checks strategy, the examples in `tests/golden-vectors.json`, match tracking and review export, both languages, capture recovery, manual corrections, and the extension package.
+
+With FFmpeg installed, run `node tests/vision.mjs` to check cards, scores, turns and results. The 16:10 and 21:9 tests rearrange the two demo screenshots into 1920×1200, 2560×1600, 2560×1080 and 3440×1440 frames. Both aspect ratios still need verification with native game captures.
 
 ```
 extension/            the extension you load in the browser

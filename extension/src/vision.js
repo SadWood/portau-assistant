@@ -33,7 +33,9 @@ export function drawSourceRGBA(source) {
     capCtx = canvas.getContext("2d", { willReadFrequently: true });
   }
   const capCanvas = capCtx.canvas;
-  const scale = Math.min(1, 2048 / srcW);
+  // On ultrawide displays the table occupies only the middle of the frame.
+  // Retain up to 1152 lines there, with a width cap for multi-monitor shares.
+  const scale = Math.min(1, 2880 / srcW, Math.max(2048 / srcW, 1152 / srcH));
   const w = Math.max(320, Math.round(srcW * scale));
   const h = Math.max(200, Math.round(srcH * scale));
   if (capCanvas.width !== w || capCanvas.height !== h) {

@@ -9,7 +9,9 @@ import {
   THEIR_HAND_QUADS,
   BOARD_QUADS,
   ourHandQuads,
+  detectGameBounds,
   detectViewport,
+  sideViewport,
   detectOurHandLockedCount,
   extractQuadBilinear,
   cardPatchL1Diff,
@@ -760,14 +762,8 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   };
 }
 
-function sideViewport(vp, side) {
-  if (!vp.hudOffsetX) return vp;
-  const x = side === "left" ? vp.x - vp.hudOffsetX : vp.x + vp.hudOffsetX;
-  return { x, y: vp.y, w: vp.w, h: vp.h };
-}
-
 export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
-  const crop = cropScoreGray(rgba, w, h, sideViewport(vp, "left"), 105, ry, 155, 56);
+  const crop = cropScoreGray(rgba, w, h, sideViewport(vp, "left", ry > 616), 105, ry, 155, 56);
   const stride = DIGIT_W * DIGIT_H;
 
   const topPred = (p) => {
@@ -1072,6 +1068,17 @@ function decodeSettlementScoreBox(luma, W, box, digitModel) {
 export function recognizeSettlement(rgba, w, h, digitModel, uiModel, viewport = null) {
   if (!uiModel || !digitModel) return null;
   const vp = viewport ?? detectViewport(rgba, w, h);
+  // The hands disappear under the result overlay. A centered title is a
+  // reason to retry the full game area, but require both scores on that path.
+  return readSettlement(rgba, w, h, digitModel, uiModel, vp, () => {
+    const bounds = detectGameBounds(rgba, w, h);
+    if (bounds.w <= vp.w * 1.03 && bounds.h <= vp.h * 1.03) return null;
+    const retry = readSettlement(rgba, w, h, digitModel, uiModel, bounds);
+    return retry?.ourScore != null && retry.theirScore != null ? retry : null;
+  });
+}
+
+function readSettlement(rgba, w, h, digitModel, uiModel, vp, retry = null) {
   const { luma, width: W, height: H } = cropScoreGray(rgba, w, h, vp, 520, 120, 1000, 880);
   if (W < 40 || H < 40) return null;
 
@@ -1124,7 +1131,9 @@ export function recognizeSettlement(rgba, w, h, digitModel, uiModel, viewport = 
     }
   }
 
-  if (decorated && (ourScore === null || theirScore === null || Math.abs(ourScoreCy - theirScoreCy) > 0.02)) return null;
+  if (decorated && (ourScore === null || theirScore === null || Math.abs(ourScoreCy - theirScoreCy) > 0.02)) {
+    return retry?.() ?? null;
+  }
 
   let bannerOutcome = null;
   let bannerBestP = -1;
@@ -1160,7 +1169,11 @@ export function recognizeSettlement(rgba, w, h, digitModel, uiModel, viewport = 
   }
 
   if (!hasNextBtn && !(bannerOutcome !== null && ourScore !== null && theirScore !== null)) {
-    return null;
+    // On a stretched screen one ornament can split from the title. Its
+    // remaining box still crosses the center even if its midpoint moves.
+    const centered = bannerBoxes.some(b => b.cy < 0.30 &&
+      (Math.abs(b.cx - 0.5) < 0.1 || (b.xa <= W / 2 && b.xb >= W / 2)));
+    return centered && retry ? retry() : null;
   }
 
   let outcome;
@@ -1189,8 +1202,9 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
   const ourRes = decodeScoreRegion(rgba, w, h, vp, 822, digitModel);
 
   const left = sideViewport(vp, "left");
-  const ourGlow = cyanGlowEnergy(rgba, w, h, left, 44, 915, 36, 65)
-    + cyanGlowEnergy(rgba, w, h, left, 222, 915, 36, 65);
+  const lowerLeft = sideViewport(vp, "left", true);
+  const ourGlow = cyanGlowEnergy(rgba, w, h, lowerLeft, 44, 915, 36, 65)
+    + cyanGlowEnergy(rgba, w, h, lowerLeft, 222, 915, 36, 65);
   const oppGlow = cyanGlowEnergy(rgba, w, h, left, 44, 260, 36, 65)
     + cyanGlowEnergy(rgba, w, h, left, 222, 260, 36, 65);
 
@@ -1209,8 +1223,8 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
     const stride = TEXT_W * TEXT_H;
     const batch = new Float32Array(3 * stride);
     batch.set(cropTextPatch64x24(rgba, w, h, left, 95, 376, 175, 58), 0);
-    batch.set(cropTextPatch64x24(rgba, w, h, left, 95, 1030, 175, 58), stride);
-    batch.set(cropTextPatch64x24(rgba, w, h, sideViewport(vp, "right"), 1550, 1015, 390, 60), 2 * stride);
+    batch.set(cropTextPatch64x24(rgba, w, h, lowerLeft, 95, 1030, 175, 58), stride);
+    batch.set(cropTextPatch64x24(rgba, w, h, sideViewport(vp, "right", true), 1550, 1015, 390, 60), 2 * stride);
     const uiProbs = runModel(uiModel, batch, 3, 1);
 
     const oppPred = classifyUIProbs(uiProbs[0], 0.65, 0.25);

@@ -53,7 +53,7 @@ export function ourHandQuads(lockedRightCount) {
   }
 }
 
-export function detectViewport(rgba, w, h) {
+function frameBounds(rgba, w, h) {
   let topBar = 0;
   const xStart = Math.floor(w / 4);
   const xEnd = Math.floor((3 * w) / 4);
@@ -95,79 +95,183 @@ export function detectViewport(rgba, w, h) {
     if (bottomBar < minBarHeight || bottomBar === scanH) bottomBar = 0;
   }
 
-  let minY = topBar;
-  let maxY = h - bottomBar - 1;
-  let minX = 0;
-  let maxX = w - 1;
-
-  const rowIsBlack = (y) => {
-    let dark = 0, total = 0;
-    for (let x = Math.floor(w / 8); x < Math.floor((7 * w) / 8); x += 16) {
-      const idx = (y * w + x) * 4;
-      if (Math.max(rgba[idx], rgba[idx + 1], rgba[idx + 2]) < 16) dark++;
-      total++;
-    }
-    return total > 0 && dark / total > 0.92;
-  };
-
-  const colIsBlack = (x) => {
-    let dark = 0, total = 0;
-    const span = maxY - minY;
-    for (let y = minY + Math.floor(span / 8); y < maxY - Math.floor(span / 8); y += 16) {
-      const idx = (y * w + x) * 4;
-      if (Math.max(rgba[idx], rgba[idx + 1], rgba[idx + 2]) < 16) dark++;
-      total++;
-    }
-    return total > 0 && dark / total > 0.92;
-  };
-
-  const maxTrimY = Math.floor((h - topBar - bottomBar) / 4);
-  while (minY < topBar + maxTrimY && rowIsBlack(minY)) minY++;
-  while (maxY > h - bottomBar - 1 - maxTrimY && maxY > minY && rowIsBlack(maxY)) maxY--;
-  const maxTrimX = Math.floor(w / 4);
-  while (minX < maxTrimX && colIsBlack(minX)) minX++;
-  while (maxX > w - 1 - maxTrimX && maxX > minX && colIsBlack(maxX)) maxX--;
-
-  const cw = Math.max(1, maxX - minX + 1);
-  const ch = Math.max(1, maxY - minY + 1);
-  let vx = minX;
-  let vy = minY;
-  let vw = cw;
-  let vh = ch;
-
-  if (cw > (ch * 16) / 9 + 2) {
-    vw = (ch * 16) / 9;
-    vx += (cw - vw) * 0.5;
-    // Window capture can lose the bottom edge. Only use the full width if
-    // both edges of the opponent's cards align better than the centered fit.
-    const fullHeight = cw * 9 / 16;
-    if (fullHeight <= ch * 1.06) {
-      const edgeHits = (left, width, height) => {
-        const light = (x, y) => {
-          const i = (Math.floor(minY + y * height / 1152) * w + Math.floor(left + x * width / 2048)) * 4;
-          return rgba[i] + rgba[i + 1] + rgba[i + 2];
-        };
-        let hits = 0;
-        for (const [l, t, r, , , b] of THEIR_HAND_QUADS) {
-          const x = (l + r) / 2;
-          if (light(x, t - 35) - light(x, t - 45) > 120) hits++;
-          if (light(x, b - 45) - light(x, b - 35) > 120) hits++;
-        }
-        return hits;
-      };
-      const fullHits = edgeHits(minX, cw, fullHeight);
-      if (fullHits >= 5 && fullHits >= edgeHits(vx, vw, vh) + 2) {
-        return { x: minX, y: minY, w: cw, h: fullHeight };
+  // A dimmed results screen is also nearly black, but the table still has
+  // texture. Require a flat band (allowing some video compression noise).
+  const blackBand = (start, end, stride) => {
+    let dark = 0, total = 0, sum = 0, squares = 0;
+    for (let i = start * 4; i < end * 4; i += stride * 4) {
+      const v = Math.max(rgba[i], rgba[i + 1], rgba[i + 2]);
+      if (v < 16) {
+        dark++;
+        sum += v;
+        squares += v * v;
       }
+      total++;
     }
-    // Only the table is centered. Side controls stay against the game edges,
-    // inside any black bars that were removed above.
-    return { x: vx, y: vy, w: vw, h: vh, hudOffsetX: vx - minX };
-  } else if (ch > (cw * 9) / 16 + 2) {
-    vh = (cw * 9) / 16;
-    vy += (ch - vh) * 0.5;
+    return dark > total * 0.92 && squares / dark - (sum / dark) ** 2 <= 1.5 ** 2;
+  };
+  // Bridge up to two noisy lines only when three flat lines follow.
+  const border = (limit, flat) => {
+    let end = 0, run = 0;
+    for (let i = 0; i < limit && i - end < 5; i++) {
+      run = flat(i) ? run + 1 : 0;
+      if (run >= 3) end = i + 1;
+    }
+    return end * 2 >= minBarHeight ? end : 0;
+  };
+  const rowIsBlack = y => blackBand(y * w + Math.floor(w / 8), y * w + Math.floor(7 * w / 8), 16);
+  const maxTrimY = Math.floor((h - topBar - bottomBar) / 4);
+  const top = border(maxTrimY, i => rowIsBlack(topBar + i));
+  const bottom = border(maxTrimY, i => rowIsBlack(h - bottomBar - 1 - i));
+  const minY = topBar + top, maxY = h - bottomBar - 1 - bottom;
+  const inset = Math.floor((maxY - minY) / 8);
+  const colIsBlack = x => blackBand((minY + inset) * w + x, (maxY - inset) * w + x, 16 * w);
+  const maxTrimX = Math.floor(w / 4);
+  const left = border(maxTrimX, colIsBlack);
+  const right = border(maxTrimX, i => colIsBlack(w - 1 - i));
+
+  return {
+    bounds: { x: left, y: minY, w: w - left - right, h: maxY - minY + 1 },
+    frame: { x: 0, y: topBar, w, h: h - topBar - bottomBar },
+  };
+}
+
+export function detectGameBounds(rgba, w, h) {
+  return frameBounds(rgba, w, h).bounds;
+}
+
+// Several samples per edge keep rank marks, glows and isolated highlights
+// from moving a whole row. The opponent's four slots don't move on lock.
+function cardEdges(light, vp) {
+  let hits = 0;
+  for (const [l, t, r, , bl, b, br] of THEIR_HAND_QUADS) {
+    let top = 0, bottom = 0, left = 0, right = 0;
+    for (const u of [0.25, 0.5, 0.75]) {
+      const x = l + (r - l) * u, bx = bl + (br - bl) * u;
+      const y = t - 40 + (b - t) * u;
+      const lx = l + (bl - l) * u, rx = r + (br - r) * u;
+      if (light(vp, x, t - 34) - light(vp, x, t - 46) > 120) top++;
+      if (light(vp, bx, b - 46) - light(vp, bx, b - 34) > 120) bottom++;
+      if (light(vp, lx + 6, y) - light(vp, lx - 6, y) > 120) left++;
+      if (light(vp, rx - 6, y) - light(vp, rx + 6, y) > 120) right++;
+    }
+    for (const n of [top, bottom, left, right]) if (n >= 2) hits++;
   }
-  return { x: vx, y: vy, w: vw, h: vh };
+  return hits;
+}
+
+export function sideViewport(table, side, lower = false) {
+  const vp = table.hud ?? table;
+  const dx = vp.hudOffsetX || 0, dy = vp.hudOffsetY || 0;
+  if (!dx && !dy) return vp;
+  return { x: vp.x + (side === "left" ? -dx : dx), y: vp.y + (lower ? dy : -dy), w: vp.w, h: vp.h };
+}
+
+// Score the two bright portrait frames independently of the 3D table.
+// All coordinates here exclude the 40 px reference window title.
+function portraitEdges(light, layout) {
+  const x = 178;
+  let hits = 0;
+  for (const y of [256, 913]) {
+    const vp = sideViewport(layout, "left", y > 576);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      let n = 0;
+      for (const t of [-44, -22, 0, 22, 44]) {
+        const sample = d => light(vp, x + dx * d + dy * t, y + dy * d + dx * t);
+        const peak = Math.max(sample(66), sample(68), sample(70), sample(72));
+        if (peak > 420 && peak - sample(84) > 90) n++;
+      }
+      if (n >= 3) hits++;
+    }
+  }
+  return hits;
+}
+
+// Pin each corner to the game window. A control can extend into one black
+// bar, leaving the visible table slightly off-center after trimming.
+function edgeHud(frame, size) {
+  const dx = (frame.w - size.w) / 2, dy = (frame.h - size.h) / 2;
+  const vp = { x: frame.x + dx, y: frame.y + dy, w: size.w, h: size.h };
+  if (dx) vp.hudOffsetX = dx;
+  if (dy) vp.hudOffsetY = dy;
+  return vp;
+}
+
+function chooseHud(light, table, candidates) {
+  let hud = table;
+  const initial = portraitEdges(light, table);
+  let best = initial;
+  for (const candidate of candidates) {
+    if (candidate === table) continue;
+    const hits = portraitEdges(light, candidate);
+    if (hits >= 3 && hits >= initial + 2 && hits > best) {
+      hud = candidate;
+      best = hits;
+    }
+  }
+  return table === hud ? table : { ...table, hud };
+}
+
+export function detectViewport(rgba, w, h) {
+  const { bounds, frame } = frameBounds(rgba, w, h);
+  const trimmed = bounds.w < frame.w || bounds.h < frame.h;
+  const { x: minX, y: minY, w: cw, h: ch } = bounds;
+  const fullW = ch * 16 / 9, fullH = cw * 9 / 16;
+  const wide = cw > fullW + 2;
+  const light = (vp, x, y) => {
+    const px = Math.floor(vp.x + x * vp.w / 2048);
+    const py = Math.floor(vp.y + y * vp.h / 1152);
+    if (px < 0 || py < 0 || px >= w || py >= h) return 0;
+    const i = (py * w + px) * 4;
+    return rgba[i] + rgba[i + 1] + rgba[i + 2];
+  };
+
+  if (!wide && ch <= fullH + 2) {
+    return trimmed ? chooseHud(light, bounds, [edgeHud(frame, bounds)]) : bounds;
+  }
+  const dx = (cw - fullW) / 2, dy = (ch - fullH) / 2;
+  const byHeight = { x: minX + dx, y: minY, w: fullW, h: ch };
+  const fit = wide ? byHeight : { x: minX, y: minY + dy, w: cw, h: fullH };
+
+  // A window capture can lose its bottom edge. Keep this fit only if both
+  // edges of the opponent's cards align better than the centered fit.
+  if (wide && fullH <= ch * 1.06) {
+    const edgeHits = vp => {
+      let hits = 0;
+      for (const [l, t, r, , , b] of THEIR_HAND_QUADS) {
+        const x = (l + r) / 2;
+        if (light(vp, x, t - 35) - light(vp, x, t - 45) > 120) hits++;
+        if (light(vp, x, b - 45) - light(vp, x, b - 35) > 120) hits++;
+      }
+      return hits;
+    };
+    const cropped = { ...bounds, h: fullH };
+    const hits = edgeHits(cropped);
+    if (hits >= 5 && hits >= edgeHits(fit) + 2) return cropped;
+  }
+
+  // A tall viewport can preserve vertical field of view and crop the sides.
+  // Only consider it while the first and last board slots remain visible.
+  const anchored = edgeHud(bounds, fit);
+  const tables = [bounds];
+  if (!wide && -dx <= fullW * BOARD_QUADS[0][0] / 2048) tables.push(byHeight);
+  let table = wide ? anchored : fit;
+  const baseHits = cardEdges(light, table);
+  let bestHits = baseHits;
+  for (const candidate of tables) {
+    const hits = cardEdges(light, candidate);
+    if (hits >= 9 && hits >= baseHits + 3 && hits > bestHits) {
+      table = candidate;
+      bestHits = hits;
+    }
+  }
+
+  // Wide windows normally pin the controls to the sides. On taller captures
+  // they can move apart vertically. Keep the default unless the frames agree.
+  const hudLayouts = [fit, anchored, bounds];
+  if (!wide) hudLayouts.push(edgeHud(bounds, byHeight));
+  if (trimmed) hudLayouts.push(edgeHud(frame, fit));
+  return chooseHud(light, table, hudLayouts);
 }
 
 export function gamePoint(vp, x2048, y1192) {
@@ -317,7 +421,19 @@ export function cropScoreGray(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
       luma[row * cw + col] = (0.299 * rgba[off] + 0.587 * rgba[off + 1] + 0.114 * rgba[off + 2]) / 255;
     }
   }
-  return { luma, width: cw, height: ch };
+  // The glyph classifiers preserve shape when resizing. Undo any stretch
+  // before splitting text into digits, just as quad sampling does for cards.
+  const width = Math.round(cw * (vp.h * 16) / (vp.w * 9));
+  if (width === cw) return { luma, width: cw, height: ch };
+  const normalized = new Float32Array(width * ch);
+  for (let x = 0; x < width; x++) {
+    const sx = Math.max(0, (x + 0.5) * cw / width - 0.5);
+    const x0 = Math.floor(sx), x1 = Math.min(cw - 1, x0 + 1), f = sx - x0;
+    for (let y = 0; y < ch; y++) {
+      normalized[y * width + x] = luma[y * cw + x0] * (1 - f) + luma[y * cw + x1] * f;
+    }
+  }
+  return { luma: normalized, width, height: ch };
 }
 
 function resizeGrayBox(luma, W, xa, xb, ya, yb, targetW, targetH, padX, padY) {
