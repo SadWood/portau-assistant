@@ -47,6 +47,8 @@ You need Chrome or Edge 116 or newer, on Windows or macOS.
 
 Install the extension on the computer that runs the game.
 
+The assistant expects the House to play the card that scores the most points. If several cards score equally, it expects the House to play the leftmost one in its hand, even if it’s a Joker. The same hand order applies when more than one card can take back a Joker.
+
 Each board slot can be empty, hold a Joker, or hold an ordinary card whose rank is fixed by the slot. The assistant combines the scores for all ordinary ranks on the board. It still reads individual ranks in both hands and waits when the image is unclear.
 
 If a single board slot previously read as an ordinary card now looks like a Joker, the assistant checks it again. Five consecutive fresh readings with at least 90% Joker confidence can correct the old value if the card counts and remaining moves are valid. An ordinary card you set manually is protected for that match.

@@ -451,31 +451,21 @@ export function scoreAwareRolloutAction(p) {
 
 export function houseAIRolloutAction(p) {
   if (p.finished) return null;
-  const placements = p.placements(p.turn);
-  let bestPlay = null, bestPlayPts = -1e9, bestPlayIsJoker = true, bestPlaySlot = 999;
-  let firstReclaim = null;
-
-  for (const act of placements) {
-    if (act.kind === "play") {
-      const pts = p.pointsAt(act.slot);
-      const isJoker = act.card === JOKER_RANK;
-      if (
-        pts > bestPlayPts ||
-        (pts === bestPlayPts && bestPlayIsJoker && !isJoker) ||
-        (pts === bestPlayPts && isJoker === bestPlayIsJoker && act.slot < bestPlaySlot)
-      ) {
-        bestPlay = act;
-        bestPlayPts = pts;
-        bestPlayIsJoker = isJoker;
-        bestPlaySlot = act.slot;
-      }
-    } else if (act.kind === "reclaim" && !firstReclaim) {
-      firstReclaim = act;
+  const hand = p.hands[p.turn];
+  let best = null, bestPoints = -1, bestIndex = hand.length;
+  for (const act of p.placements(p.turn)) {
+    const points = p.immediate(act);
+    if (points < bestPoints) continue;
+    const index = hand.indexOf(act.kind === "reclaim" ? act.slot : act.card);
+    // Placements are in slot order, so keep the first equal-scoring slot for the same card.
+    if (points > bestPoints || index < bestIndex) {
+      best = act;
+      bestPoints = points;
+      bestIndex = index;
     }
   }
 
-  if (bestPlay) return bestPlay;
-  if (firstReclaim) return firstReclaim;
+  if (best) return best;
   if (p.scores[p.turn] > 0 && p.tradesLeft[p.turn] > 0) {
     for (let idx = 0; idx < 4; idx++) {
       if ((p.locked & (1 << idx)) === 0) return { kind: "tradeOne", index: idx, card: p.hands[p.turn][idx] };
@@ -800,6 +790,8 @@ function searchEndgameExpectimax(start) {
   const tactDepth = blanks === 1 ? 10 : 7;
   const tactTB = blanks === 1 ? 3 : 1;
 
+  // These caches are local to one starting hand and one blank. The house only trades
+  // when blocked, so a draw cannot introduce a choice between two reclaimable cards.
   const memoH = new Map(), memoT = new Map();
   let deadTradeResult = null;
   const evaluated = [];

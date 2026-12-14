@@ -180,6 +180,22 @@ function testSearchV2Parity() {
   const fiveJokers = { ...fourJokers, board: ["*", ...fourJokers.board.slice(1)] };
   assert.equal(searchReadingV2(fiveJokers, 11, 14, [], null, 4, 64).length, 0);
 
+  // Equal points favor the leftmost card in hand, then the leftmost slot for that card.
+  const openBoard = [".", ".", ".", ".", ".", ".", "7", ".", ".", ".", ".", ".", "."];
+  function houseMove(theirs, board = openBoard) {
+    const pos = PortauPosition.read({ board, ours: ["3", "4", "5", "6"], theirs }, 4, 4);
+    pos.turn = 1;
+    return houseAIRolloutAction(pos);
+  }
+  assert.deepEqual(houseMove(["K", "2", "7", "7"]), { kind: "play", card: 12, slot: 12 });
+  assert.deepEqual(houseMove(["2", "K", "7", "7"]), { kind: "play", card: 1, slot: 1 });
+  assert.deepEqual(houseMove(["Joker", "K", "2", "7"]), { kind: "play", card: 13, slot: 0 });
+  assert.deepEqual(houseMove(["K", "Joker", "2", "7"]), { kind: "play", card: 12, slot: 12 });
+  assert.deepEqual(houseMove(["K", "Joker", "2", "7"], ["A", ...openBoard.slice(1)]), { kind: "play", card: 13, slot: 3 });
+  const twoReclaims = [".", "*", ".", ".", ".", ".", "7", ".", ".", ".", ".", ".", "*"];
+  assert.deepEqual(houseMove(["K", "2", "7", "7"], twoReclaims), { kind: "reclaim", slot: 12 });
+  assert.deepEqual(houseMove(["K", "2", "A", "7"], twoReclaims), { kind: "play", card: 0, slot: 0 });
+
   // With K as the only empty slot, no card can be played from this hand.
   const blockedHand = { ...fourJokers, board: ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "."], ours: ["2", "9", "J", "5"] };
   const lockedPosition = PortauPosition.read(blockedHand, 11, 14, [0, 1], 2, 4);
@@ -194,11 +210,13 @@ function testSearchV2Parity() {
   const dt = performance.now() - t0;
   assert.ok(opts8.length >= 12 && dt < 400, `Search latency too slow: ${dt} ms`);
 
-  const sampled = opts8[0];
-  const house = sampled.scenarios.find((scenario) => scenario.model === "houseAI");
-  const tactical = sampled.scenarios.find((scenario) => scenario.model === "tactical");
-  assert.ok(house && tactical);
-  assert.ok(Math.abs(sampled.meanWinShare - (0.8 * house.winShare + 0.2 * tactical.winShare)) < 1e-9);
+  for (const option of [...opts8, ...opts2Loss]) {
+    assert.equal(option.scenarios.length, 2);
+    const house = option.scenarios.find((scenario) => scenario.model === "houseAI");
+    const tactical = option.scenarios.find((scenario) => scenario.model === "tactical");
+    assert.ok(house && tactical);
+    assert.ok(Math.abs(option.meanWinShare - (0.8 * house.winShare + 0.2 * tactical.winShare)) < 1e-9);
+  }
 
   console.log(`[PASS] strategy regression: endgame, Joker limits, trade locks and search weighting (12-action search took ${dt.toFixed(1)} ms)`);
 }
