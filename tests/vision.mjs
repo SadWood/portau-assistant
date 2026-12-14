@@ -220,3 +220,23 @@ for (const [w, h, layout, x, y] of [[2048, 1280, "width", 0, 64], [2752, 1152, "
   }
 }
 console.log("[PASS] window chrome, opponent turn, dim results, two equal scores and no false settlement");
+
+// A muted window title bar shifts the rank crop if it is mistaken for game
+// pixels. Both public captures contain J and K in different opponent slots.
+for (const [i, src] of demos.entries()) {
+  const game = scale(src, 1280, 720);
+  const barHeight = 25;
+  const title = Buffer.alloc(game.w * barHeight * 4, 166);
+  // A few irregular title/text pixels must not change the band measurement.
+  for (let y = 8; y < 16; y++) title.fill(90, (y * game.w + 440) * 4, (y * game.w + 478) * 4);
+  const rgba = Buffer.concat([title, game.rgba]);
+  const viewport = detectViewport(rgba, game.w, game.h + barHeight);
+  assert.deepEqual([viewport.x, viewport.y, viewport.w, viewport.h], [0, barHeight, game.w, game.h]);
+  checkGame({ rgba, w: game.w, h: game.h + barHeight }, src, "dim gray title bar " + i);
+}
+{
+  const w = 1280, h = 720;
+  const rgba = Buffer.alloc(w * h * 4, 166);
+  assert.deepEqual(detectViewport(rgba, w, h), { x: 0, y: 0, w, h }, "uniform gray is not title chrome");
+}
+console.log("[PASS] dim title chrome with J/K and no trim on a uniform frame");

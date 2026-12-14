@@ -88,6 +88,36 @@ function frameBounds(rgba, w, h) {
   }
   if (consec < minBarHeight || topBar === scanH) topBar = 0;
 
+  // A darkened capture can carry the same neutral window chrome below
+  // the normal white threshold. Only trim a flat band attached to the
+  // top edge, with an actual transition to different pixels below it.
+  if (!topBar) {
+    const flatGray = (y, reference) => {
+      let matches = 0, total = 0;
+      for (let x = xStart; x < xEnd; x += 8) {
+        const i = (y * w + x) * 4;
+        const lo = Math.min(rgba[i], rgba[i + 1], rgba[i + 2]);
+        const hi = Math.max(rgba[i], rgba[i + 1], rgba[i + 2]);
+        if (hi - lo < 18 && Math.abs(lo - reference) <= 12) matches++;
+        total++;
+      }
+      return matches > total * 0.80;
+    };
+    const samples = [];
+    for (let x = xStart; x < xEnd; x += 8) {
+      const i = x * 4;
+      samples.push(Math.min(rgba[i], rgba[i + 1], rgba[i + 2]));
+    }
+    samples.sort((a, b) => a - b);
+    const gray = samples[samples.length >> 1];
+    if (gray >= 140 && gray <= 180 && flatGray(0, gray)) {
+      const limit = Math.min(scanH - 2, Math.floor(h * 0.09));
+      let y = 1;
+      while (y < limit && flatGray(y, gray)) y++;
+      if (y >= minBarHeight && y < limit && !flatGray(y + 1, gray)) topBar = y;
+    }
+  }
+
   // A full desktop capture can include both the title bar and a light taskbar.
   let bottomBar = 0;
   if (topBar) {
