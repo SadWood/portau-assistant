@@ -289,6 +289,9 @@ export function createWebGLCardRunner(model, cpuFallbackFn) {
   if (!gl) return null;
 
   let plan, vertShader, vao, dummyResTex;
+  const maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+  const maxBatch = Math.max(1, Math.min(32, Math.floor(maxTexSize / model.patchHeight)));
+  const MAX_FBO_POOLS = 8;
   const programCache = new Map();
   const weightResources = [];
   const fboPools = new Map(); // batchSize -> Map<tensorName, { tex, fbo, texW, texH }>
@@ -340,6 +343,15 @@ export function createWebGLCardRunner(model, cpuFallbackFn) {
   function getPoolForBatch(B) {
     let pool = fboPools.get(B);
     if (!pool) {
+      if (fboPools.size >= MAX_FBO_POOLS) {
+        const oldestKey = fboPools.keys().next().value;
+        const oldestPool = fboPools.get(oldestKey);
+        for (const entry of oldestPool.values()) {
+          gl.deleteFramebuffer(entry.fbo);
+          gl.deleteTexture(entry.tex);
+        }
+        fboPools.delete(oldestKey);
+      }
       pool = new Map();
       for (const pass of plan.passes) {
         const texW = pass.outSh.W * pass.outCG;
@@ -415,6 +427,80 @@ export function createWebGLCardRunner(model, cpuFallbackFn) {
     return rows;
   }
 
+  function runChunk(batchData, batchSize) {
+    const inH = model.patchHeight;
+    const inW = model.patchWidth;
+    const packed = packInputBatch(batchData, batchSize, 3, inH, inW);
+    if (!inputTexCache || inputTexCache.B !== batchSize) {
+      if (inputTexCache) gl.deleteTexture(inputTexCache.tex);
+      inputTexCache = {
+        tex: createFloatTexture(gl, packed.texW, packed.texH, packed.buf),
+        B: batchSize,
+        texW: packed.texW,
+        texH: packed.texH,
+      };
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, inputTexCache.tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, packed.texW, packed.texH, gl.RGBA, gl.FLOAT, packed.buf);
+    }
+
+    const pool = getPoolForBatch(batchSize);
+    gl.bindVertexArray(vao);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+
+    for (const pass of plan.passes) {
+      const dst = pool.get(pass.out);
+      const xTex = pass.x === model.input ? inputTexCache.tex : pool.get(pass.x).tex;
+      const resTex = pass.resName ? pool.get(pass.resName).tex : dummyResTex;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+      gl.viewport(0, 0, dst.texW, dst.texH);
+      gl.useProgram(pass.prog);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, xTex);
+      gl.uniform1i(pass.locs.uX, 0);
+
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, pass.wTex);
+      gl.uniform1i(pass.locs.uW, 1);
+
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, pass.bTex);
+      gl.uniform1i(pass.locs.uBias, 2);
+
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, resTex);
+      gl.uniform1i(pass.locs.uRes, 3);
+
+      gl.uniform2i(pass.locs.uInSize, pass.inSh.W, pass.inSh.H);
+      gl.uniform2i(pass.locs.uStride, pass.op.strideW, pass.op.strideH);
+      gl.uniform2i(pass.locs.uPad, pass.op.padL, pass.op.padT);
+      gl.uniform1i(pass.locs.uOutH, pass.outSh.H);
+      gl.uniform1i(pass.locs.uOutCG, pass.outCG);
+      gl.uniform1i(pass.locs.uHasRes, pass.resName ? 1 : 0);
+      gl.uniform1i(pass.locs.uApplySiLU, pass.applySiLU ? 1 : 0);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    const lastDst = pool.get(plan.convOutName);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lastDst.fbo);
+    const readBuf = new Float32Array(lastDst.texW * lastDst.texH * 4);
+    gl.readPixels(0, 0, lastDst.texW, lastDst.texH, gl.RGBA, gl.FLOAT, readBuf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    const convFlat = unpackOutputBatch(
+      readBuf,
+      plan.convOutShape.C,
+      plan.convOutShape.H,
+      plan.convOutShape.W,
+      batchSize
+    );
+    return runTailCPU(convFlat, batchSize);
+  }
+
   let disposed = false;
   const runner = {
     ready: true,
@@ -425,77 +511,15 @@ export function createWebGLCardRunner(model, cpuFallbackFn) {
         runner.ready = false;
         throw new Error("WebGL2 context lost");
       }
-      const inH = model.patchHeight;
-      const inW = model.patchWidth;
-      const packed = packInputBatch(batchData, batchSize, 3, inH, inW);
-      if (!inputTexCache || inputTexCache.B !== batchSize) {
-        if (inputTexCache) gl.deleteTexture(inputTexCache.tex);
-        inputTexCache = {
-          tex: createFloatTexture(gl, packed.texW, packed.texH, packed.buf),
-          B: batchSize,
-          texW: packed.texW,
-          texH: packed.texH,
-        };
-      } else {
-        gl.bindTexture(gl.TEXTURE_2D, inputTexCache.tex);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, packed.texW, packed.texH, gl.RGBA, gl.FLOAT, packed.buf);
+      if (batchSize <= maxBatch) return runChunk(batchData, batchSize);
+      const patchFloats = 3 * model.patchHeight * model.patchWidth;
+      const rows = [];
+      for (let offset = 0; offset < batchSize; offset += maxBatch) {
+        const chunkSize = Math.min(maxBatch, batchSize - offset);
+        const sub = batchData.subarray(offset * patchFloats, (offset + chunkSize) * patchFloats);
+        rows.push(...runChunk(sub, chunkSize));
       }
-
-      const pool = getPoolForBatch(batchSize);
-      gl.bindVertexArray(vao);
-      gl.disable(gl.BLEND);
-      gl.disable(gl.DEPTH_TEST);
-
-      for (const pass of plan.passes) {
-        const dst = pool.get(pass.out);
-        const xTex = pass.x === model.input ? inputTexCache.tex : pool.get(pass.x).tex;
-        const resTex = pass.resName ? pool.get(pass.resName).tex : dummyResTex;
-
-        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
-        gl.viewport(0, 0, dst.texW, dst.texH);
-        gl.useProgram(pass.prog);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, xTex);
-        gl.uniform1i(pass.locs.uX, 0);
-
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, pass.wTex);
-        gl.uniform1i(pass.locs.uW, 1);
-
-        gl.activeTexture(gl.TEXTURE2);
-        gl.bindTexture(gl.TEXTURE_2D, pass.bTex);
-        gl.uniform1i(pass.locs.uBias, 2);
-
-        gl.activeTexture(gl.TEXTURE3);
-        gl.bindTexture(gl.TEXTURE_2D, resTex);
-        gl.uniform1i(pass.locs.uRes, 3);
-
-        gl.uniform2i(pass.locs.uInSize, pass.inSh.W, pass.inSh.H);
-        gl.uniform2i(pass.locs.uStride, pass.op.strideW, pass.op.strideH);
-        gl.uniform2i(pass.locs.uPad, pass.op.padL, pass.op.padT);
-        gl.uniform1i(pass.locs.uOutH, pass.outSh.H);
-        gl.uniform1i(pass.locs.uOutCG, pass.outCG);
-        gl.uniform1i(pass.locs.uHasRes, pass.resName ? 1 : 0);
-        gl.uniform1i(pass.locs.uApplySiLU, pass.applySiLU ? 1 : 0);
-
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-      }
-
-      const lastDst = pool.get(plan.convOutName);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, lastDst.fbo);
-      const readBuf = new Float32Array(lastDst.texW * lastDst.texH * 4);
-      gl.readPixels(0, 0, lastDst.texW, lastDst.texH, gl.RGBA, gl.FLOAT, readBuf);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-      const convFlat = unpackOutputBatch(
-        readBuf,
-        plan.convOutShape.C,
-        plan.convOutShape.H,
-        plan.convOutShape.W,
-        batchSize
-      );
-      return runTailCPU(convFlat, batchSize);
+      return rows;
     },
     dispose() {
       if (disposed) return;

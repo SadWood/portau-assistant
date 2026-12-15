@@ -589,7 +589,8 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
     }
 
     // Stage 1 & 2: Two-stage micro-shift rescue with pooled consensus for remaining unknown slots
-    if (unknownHandIndices.length > 0 || unknownBoardIndices.length > 0) {
+    const remAfterDim = unknownHandIndices.length + unknownBoardIndices.length;
+    if (remAfterDim > 0 && remAfterDim <= 8) {
       const sampleMicroShifts = (shiftsForHand, shiftsForBoard, hIndices, bIndices) => {
         const rescuePatches = [];
         const hCounts = [];
@@ -681,7 +682,8 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
       }
 
       // Stage 2: diagonal, horizontal, vertical and hover-lift shifts pooled with Stage 1
-      if (remHands.length > 0 || remBoard.length > 0) {
+      const remAfterStage1 = remHands.length + remBoard.length;
+      if (remAfterStage1 > 0 && remAfterStage1 <= 4) {
         const stage2BoardShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -7], [0, 7]];
         const stage2EdgeBoardShifts = [...stage2BoardShifts, [-12, 0], [12, 0]];
         const stage2TheirShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -8], [0, 8]];
