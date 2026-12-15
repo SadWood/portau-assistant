@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadFloat16Model } from "../extension/src/cnn.js";
 import { createRecognizer, drawSourceRGBA } from "../extension/src/vision.js";
-import { detectViewport } from "../extension/src/geometry.js";
+import { detectViewport, sideViewport } from "../extension/src/geometry.js";
 import { MatchStateMachine, slotsToRecheck } from "../extension/src/state_machine.js";
-import { recognizeCards, recognizeMeta, recognizeSettlement, fuseDetailedReadings } from "../extension/src/recognizer.js";
+import { recognizeCards, recognizeMeta, recognizeSettlement, fuseDetailedReadings, decodeScoreRegion } from "../extension/src/recognizer.js";
 
 function model(name) {
   const base = new URL("../extension/assets/", import.meta.url);
@@ -240,3 +240,28 @@ for (const [i, src] of demos.entries()) {
   assert.deepEqual(detectViewport(rgba, w, h), { x: 0, y: 0, w, h }, "uniform gray is not title chrome");
 }
 console.log("[PASS] dim title chrome with J/K and no trim on a uniform frame");
+
+// Real score glyphs, moved independently of the rest of the HUD to model a
+// misplaced crop on a letterboxed capture. Test both sides and a blank HUD.
+for (const [demo, ry, delta, score] of [[0, 168, -20, 4], [1, 822, 19, 8]]) {
+  const src = demos[demo];
+  const { rgba, w, h } = compose(src, 2048, 1280, "width", false, 0);
+  const vp = detectViewport(rgba, w, h);
+  assert.deepEqual([vp.x, vp.y, vp.w, vp.h], [0, 64, 2048, 1152]);
+  const box = sideViewport(vp, "left", ry > 616);
+  const x = box.x + 105, y = box.y + ry - 40;
+  const shift = Buffer.from(rgba), blank = Buffer.from(rgba);
+  for (let j = -24; j < 56 + 24; j++) {
+    const i = ((y + j) * w + x) * 4;
+    blank.fill(28, i, i + 155 * 4);
+    if (j >= -5 && j < 56 + 5) shift.fill(28, i, i + 155 * 4);
+  }
+  for (let j = 0; j < 56; j++) {
+    const i = ((y + j) * w + x) * 4;
+    rgba.copy(shift, i + delta * w * 4, i, i + 155 * 4);
+  }
+  const tag = "shifted letterboxed score " + score;
+  checkGame({ rgba: shift, w, h }, src, tag);
+  assert.equal(decodeScoreRegion(blank, w, h, vp, ry, digits).score, null, "blank score must stay unknown");
+  console.log("[PASS]", tag);
+}

@@ -763,7 +763,9 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
 }
 
 export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
-  const crop = cropScoreGray(rgba, w, h, sideViewport(vp, "left", ry > 616), 105, ry, 155, 56);
+  const hud = sideViewport(vp, "left", ry > 616);
+  const cropAt = (offset) => cropScoreGray(rgba, w, h, hud, 105, ry + offset, 155, 56);
+  const crop = cropAt(0);
   const stride = DIGIT_W * DIGIT_H;
 
   const topPred = (p) => {
@@ -775,8 +777,8 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
     return { bestIdx, bestVal, maxDigit };
   };
 
-  const tryDecode = (relThresh, minAbsThresh) => {
-    const segRes = extractScoreDigitSegments(crop, relThresh, minAbsThresh);
+  const tryDecode = (pixels, relThresh, minAbsThresh, strict = false) => {
+    const segRes = extractScoreDigitSegments(pixels, relThresh, minAbsThresh);
     const allCandidates = segRes.allCandidates ?? segRes.digitSegments ?? [];
     let hasFen = Boolean(segRes.hasFen);
     if (allCandidates.length === 0) return { score: null, hasFen };
@@ -792,7 +794,11 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
     const lastP = probs[endIdx - 1];
     const { bestIdx: lastBestIdx, maxDigit: lastMaxDigit } = topPred(lastP);
 
-    if (
+    if (strict) {
+      if (lastBestIdx !== 10 || lastP[10] < 0.66) return { score: null, hasFen: false };
+      hasFen = true;
+      endIdx--;
+    } else if (
       (lastBestIdx === 10 && lastP[10] >= 0.45) ||
       (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.75)
     ) {
@@ -800,7 +806,7 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
       endIdx--;
     }
 
-    while (endIdx > 0) {
+    while (!strict && endIdx > 0) {
       const tailCand = allCandidates[endIdx - 1];
       const tailP = probs[endIdx - 1];
       const { bestIdx: tailBestIdx } = topPred(tailP);
@@ -820,7 +826,7 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
     let confidence = 1;
     for (let i = 0; i < endIdx; i++) {
       const { bestIdx, bestVal } = topPred(probs[i]);
-      if (bestIdx < 10 && bestVal >= 0.55) {
+      if (bestIdx < 10 && bestVal >= (strict ? 0.84 : 0.55)) {
         digits += String(bestIdx);
         confidence = Math.min(confidence, bestVal);
       } else {
@@ -832,9 +838,28 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
     return { score: (Number.isInteger(val) && val >= 0 && val <= 84) ? val : null, hasFen, confidence };
   };
 
-  const primary = tryDecode(0.60, 0.50);
+  const primary = tryDecode(crop, 0.60, 0.50);
   if (primary.score !== null) return primary;
-  const retry = tryDecode(0.48, 0.40);
+  const retry = tryDecode(crop, 0.48, 0.40);
+  if (retry.score !== null) return {
+    ...retry, hasFen: primary.hasFen || retry.hasFen,
+  };
+
+  // A clipped HUD on some aspect ratios can move the score vertically.
+  // Only accept a unique high-confidence value seen in distinct crops.
+  const votes = new Map();
+  for (const offset of [6, 12, -6, -12, 18, -18, 24, -24]) {
+    const result = tryDecode(cropAt(offset), 0.60, 0.50, true);
+    if (result.score === null) continue;
+    const vote = votes.get(result.score) ?? { count: 0, best: result };
+    vote.count++;
+    if (result.confidence > vote.best.confidence) vote.best = result;
+    votes.set(result.score, vote);
+  }
+  if (votes.size === 1) {
+    const [vote] = votes.values();
+    if (vote.count >= 2) return vote.best;
+  }
   return {
     score: retry.score,
     confidence: retry.confidence,
