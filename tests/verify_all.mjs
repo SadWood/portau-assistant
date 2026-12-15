@@ -338,6 +338,13 @@ function testGoldenVectors() {
   assert.equal(decodeBoardSlot(emptyLeaningKSlot, 12), null, "empty-leaning K slot should stay unknown");
   // On the 5 slot this same normal card must be a 5.
   assert.equal(decodeBoardSlot(liveKSlot, 4)?.c1, 4, "ordinary cards take the slot rank");
+  // Diffuse 13-class noise must not block a clear board Joker on slot 0.
+  const diffuseJoker = [...Array(13).fill(0.025), 0.62, 0.055];
+  assert.equal(decodeBoardSlot(diffuseJoker, 0)?.c1, 13, "diffuse-noise board Joker should decode as Joker");
+  const conflictJoker = [0.20, ...Array(12).fill(0.015), 0.60, 0.02];
+  assert.equal(decodeBoardSlot(conflictJoker, 0), null, "Joker with real ordinary rank conflict must stay unknown");
+  const emptyLeaningJoker = [...Array(13).fill(0.015), 0.60, 0.205];
+  assert.equal(decodeBoardSlot(emptyLeaningJoker, 0), null, "empty-leaning Joker must stay unknown");
   console.log("[PASS] board slots use occupancy and Joker status, hands keep rank identity");
 
   console.log(

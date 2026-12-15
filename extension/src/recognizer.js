@@ -61,6 +61,14 @@ function ordinaryMass(p) {
   return sum;
 }
 
+function maxOrdinaryProb(p) {
+  let best = 0;
+  for (let i = 0; i < JOKER_CLASS_INDEX; i++) {
+    if (p[i] > best) best = p[i];
+  }
+  return best;
+}
+
 function boardCandidates(p, slot) {
   const ordinary = ordinaryMass(p);
   const joker = p[JOKER_CLASS_INDEX], empty = p[EMPTY_CLASS_INDEX];
@@ -79,8 +87,15 @@ function boardCandidates(p, slot) {
 function boardAccepted({ c1, p1, p2 }, probs) {
   // Keep borderline empty/Joker readings only with a clear lead over
   // the runner-up. Wrong ranks no longer drop out of the denominator.
-  if (c1 === EMPTY_CLASS_INDEX || c1 === JOKER_CLASS_INDEX) {
+  if (c1 === EMPTY_CLASS_INDEX) {
     return p1 >= 0.68 && p1 - p2 >= 0.35;
+  }
+  if (c1 === JOKER_CLASS_INDEX) {
+    if (p1 >= 0.68 && p1 - p2 >= 0.35) return true;
+    const maxOrd = maxOrdinaryProb(probs);
+    const empty = probs[EMPTY_CLASS_INDEX];
+    return p1 >= 0.58 && maxOrd < 0.12 && empty < 0.15 &&
+      p1 - Math.max(maxOrd, empty) >= 0.42;
   }
   // A flat 15-way output adds up to 13/15 ordinary even on noise.
   // Require a signal in any rank, without matching it to the slot.
@@ -668,11 +683,12 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
       // Stage 2: diagonal, horizontal, vertical and hover-lift shifts pooled with Stage 1
       if (remHands.length > 0 || remBoard.length > 0) {
         const stage2BoardShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -7], [0, 7]];
+        const stage2EdgeBoardShifts = [...stage2BoardShifts, [-12, 0], [12, 0]];
         const stage2TheirShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -8], [0, 8]];
         const stage2OurShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -8], [0, 8], [0, -14], [0, -20]];
         const stage2 = sampleMicroShifts(
           (i) => (i >= 4 ? stage2OurShifts : stage2TheirShifts),
-          () => stage2BoardShifts,
+          (s) => (s === 0 || s === 12 ? stage2EdgeBoardShifts : stage2BoardShifts),
           remHands,
           remBoard
         );
@@ -716,7 +732,10 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
               fullPass.push({ probs: p, cls: d.c1, score: d.p1, d });
             }
             const { c1, p1, p2 } = boardCandidates(p, s);
-            if (p1 >= 0.52 && p1 - p2 >= 0.20) {
+            const jokerDiffuseSupport = c1 === JOKER_CLASS_INDEX &&
+              p1 >= 0.52 && maxOrdinaryProb(p) < 0.12 && p[EMPTY_CLASS_INDEX] < 0.15 &&
+              p1 - Math.max(maxOrdinaryProb(p), p[EMPTY_CLASS_INDEX]) >= 0.32;
+            if ((p1 >= 0.52 && p1 - p2 >= 0.20) || jokerDiffuseSupport) {
               support.push({ probs: p, cls: c1, score: p1 });
             }
           }
@@ -882,7 +901,8 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   const acceptDigit = (pred) => {
     if (pred.bestIdx >= 10) return false;
     if (!strict && !hasFen) return pred.bestVal >= 0.80 && pred.bestVal - pred.runnerUp >= 0.35;
-    if (pred.bestVal < (strict && !portraitCrop ? 0.84 : 0.55)) return false;
+    if (strict && !portraitCrop) return pred.bestVal >= 0.72 && pred.bestVal - pred.runnerUp >= 0.30;
+    if (pred.bestVal < 0.55) return false;
     return !portraitCrop || pred.bestVal - pred.runnerUp >= 0.25;
   };
 
@@ -960,9 +980,9 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
   const hud = sideViewport(vp, "left", ry > 616);
   const cropAt = (offset) => cropScoreGray(rgba, w, h, hud, 105, ry + offset, 155, 56);
   const crop = cropAt(0);
-  const primary = decodeScoreCrop(crop, digitModel, 0.60, 0.50);
+  const primary = decodeScoreCrop(crop, digitModel, 0.60, 0.36);
   if (primary.score !== null) return primary;
-  const retry = decodeScoreCrop(crop, digitModel, 0.48, 0.40);
+  const retry = decodeScoreCrop(crop, digitModel, 0.48, 0.28);
   if (retry.score !== null) return {
     ...retry, hasFen: primary.hasFen || retry.hasFen,
   };
@@ -970,8 +990,8 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
   // A clipped HUD on some aspect ratios can move the score vertically.
   // Accept a dominant high-confidence value seen across distinct crops.
   const votes = new Map();
-  for (const offset of [6, 12, -6, -12, 18, -18, 24, -24]) {
-    addScoreVote(votes, decodeScoreCrop(cropAt(offset), digitModel, 0.60, 0.50, true));
+  for (const offset of [3, -3, 6, -6, 9, -9, 12, -12, 18, -18, 24, -24]) {
+    addScoreVote(votes, decodeScoreCrop(cropAt(offset), digitModel, 0.60, 0.36, true));
   }
   const consensus = pickConsensusScore(votes);
   if (consensus) return consensus;
@@ -989,9 +1009,9 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
 
 function tryReadAtLocatedPortrait(rgba, w, h, portrait, digitModel) {
   const passes = [
-    [true, 0.60, 0.50],
-    [true, 0.48, 0.36],
-    [false, 0.60, 0.45],
+    [true, 0.60, 0.36],
+    [true, 0.48, 0.28],
+    [false, 0.60, 0.32],
   ];
   for (const [neutral, relThresh, minAbsThresh] of passes) {
     const detected = new Map();

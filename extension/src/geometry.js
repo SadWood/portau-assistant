@@ -9,8 +9,8 @@ export const DIGIT_H = 24;
 export const TEXT_W = 64;
 export const TEXT_H = 24;
 
-const WARM_BOARD_X = [137, 280, 417, 556, 697, 831, 973, 1111, 1251, 1389, 1528, 1666, 1806];
-const WARM_BOARD_S = [-31, -26, -23, -15, -10, -5, -1, 4, 10, 20, 25, 28, 31];
+const WARM_BOARD_X = [141, 280, 417, 556, 697, 831, 973, 1111, 1251, 1389, 1528, 1666, 1806];
+const WARM_BOARD_S = [-32, -26, -23, -15, -10, -5, -1, 4, 10, 20, 25, 28, 31];
 
 export const SHARED_HAND_QUADS = [
   [733, 297, 838, 297, 720, 407, 826, 407],
@@ -773,12 +773,12 @@ export function locateScorePortrait(rgba, w, h, table, lower) {
     const tx = nx * thickness, ty = ny * thickness;
     const centerLum = luminance(px, py);
     const hi = Math.max(luminance(px - tx, py - ty), centerLum, luminance(px + tx, py + ty));
-    if (hi <= 95) return 0;
+    if (hi <= 72) return 0;
     const outside = luminance(px + nx * thickness * 3, py + ny * thickness * 3);
     const inside = luminance(px - nx * thickness * 3, py - ny * thickness * 3);
     const base = Math.min(inside, outside);
     const contrast = hi - base;
-    if (contrast > Math.max(30, hi * 0.25) && base < hi * 0.80) {
+    if (contrast > Math.max(24, hi * 0.25) && base < hi * 0.80) {
       return 1 + Math.max(0, centerLum - base) / 255 * 0.08;
     }
     return 0;
