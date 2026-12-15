@@ -265,3 +265,38 @@ for (const [demo, ry, delta, score] of [[0, 168, -20, 4], [1, 822, 19, 8]]) {
   assert.equal(decodeScoreRegion(blank, w, h, vp, ry, digits).score, null, "blank score must stay unknown");
   console.log("[PASS]", tag);
 }
+
+// Move the two complete score/portrait panels by different amounts. Use only
+// the repository's public demo, and keep the table and cards untouched.
+for (const [dxTop, dyTop, dxBottom, dyBottom] of [[26, -46, -25, 48], [44, -44, 64, 49]]) {
+  const src = demos[0];
+  const { rgba, w, h } = compose(src, 2048, 1280, "width", false, 0);
+  const vp = detectViewport(rgba, w, h);
+  const moved = Buffer.from(rgba);
+  for (const [t, b, dx, dy] of [[165, 437, dxTop, dyTop], [817, 1085, dxBottom, dyBottom]]) {
+    const x = 65, width = 240;
+    for (let y = t; y < b; y++) moved.fill(28, 4 * (y * w + x), 4 * (y * w + x + width));
+    for (let y = t; y < b; y++) {
+      rgba.copy(moved, 4 * ((y + dy) * w + x + dx), 4 * (y * w + x), 4 * (y * w + x + width));
+    }
+  }
+  assert.deepEqual([822, 168].map(y => decodeScoreRegion(moved, w, h, vp, y, digits, false).score), [null, null]);
+  const { det, meta } = recognize({ rgba: moved, w, h, reset: true });
+  assert.deepEqual(det.reading, src.reading);
+  assert.deepEqual([meta.ourScore, meta.theirScore], [2, 4]);
+
+  // Cover the score only, leaving the portrait available as an anchor.
+  for (const [ry, dx, dy, expected] of [
+    [168, dxTop, dyTop, [2, null]], [822, dxBottom, dyBottom, [null, 4]],
+  ]) {
+    const masked = Buffer.from(moved);
+    const y0 = vp.y + ry - 40 + dy;
+    for (let y = y0; y < y0 + 56; y++) {
+      masked.fill(28, 4 * (y * w + 105 + dx), 4 * (y * w + 260 + dx));
+    }
+    const result = recognize({ rgba: masked, w, h, reset: true });
+    assert.deepEqual(result.det.reading, src.reading);
+    assert.deepEqual([result.meta.ourScore, result.meta.theirScore], expected);
+  }
+}
+console.log("[PASS] independent portrait shifts, covered scores, unchanged table and hands");

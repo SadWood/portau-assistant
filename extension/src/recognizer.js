@@ -12,6 +12,7 @@ import {
   detectGameBounds,
   detectViewport,
   sideViewport,
+  locateScorePortrait,
   detectOurHandLockedCount,
   extractQuadBilinear,
   cardPatchL1Diff,
@@ -762,10 +763,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   };
 }
 
-export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
-  const hud = sideViewport(vp, "left", ry > 616);
-  const cropAt = (offset) => cropScoreGray(rgba, w, h, hud, 105, ry + offset, 155, 56);
-  const crop = cropAt(0);
+function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = false, portraitCrop = false) {
   const stride = DIGIT_W * DIGIT_H;
 
   const topPred = (p) => {
@@ -777,70 +775,77 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
     return { bestIdx, bestVal, maxDigit };
   };
 
-  const tryDecode = (pixels, relThresh, minAbsThresh, strict = false) => {
-    const segRes = extractScoreDigitSegments(pixels, relThresh, minAbsThresh);
-    const allCandidates = segRes.allCandidates ?? segRes.digitSegments ?? [];
-    let hasFen = Boolean(segRes.hasFen);
-    if (allCandidates.length === 0) return { score: null, hasFen };
+  const segRes = extractScoreDigitSegments(pixels, relThresh, minAbsThresh);
+  const allCandidates = segRes.allCandidates ?? segRes.digitSegments ?? [];
+  let hasFen = Boolean(segRes.hasFen);
+  if (allCandidates.length === 0) return { score: null, hasFen };
 
-    const batch = new Float32Array(allCandidates.length * stride);
-    for (let i = 0; i < allCandidates.length; i++) {
-      batch.set(allCandidates[i].patch, i * stride);
-    }
-    const probs = runModel(digitModel, batch, allCandidates.length, 1);
+  const batch = new Float32Array(allCandidates.length * stride);
+  for (let i = 0; i < allCandidates.length; i++) {
+    batch.set(allCandidates[i].patch, i * stride);
+  }
+  const probs = runModel(digitModel, batch, allCandidates.length, 1);
 
-    let endIdx = allCandidates.length;
-    const lastCand = allCandidates[endIdx - 1];
-    const lastP = probs[endIdx - 1];
-    const { bestIdx: lastBestIdx, maxDigit: lastMaxDigit } = topPred(lastP);
+  let endIdx = allCandidates.length;
+  const lastCand = allCandidates[endIdx - 1];
+  const lastP = probs[endIdx - 1];
+  const { bestIdx: lastBestIdx, maxDigit: lastMaxDigit } = topPred(lastP);
 
-    if (strict) {
-      if (lastBestIdx !== 10 || lastP[10] < 0.66) return { score: null, hasFen: false };
+  if (strict) {
+    if (lastBestIdx !== 10 || lastP[10] < 0.66) return { score: null, hasFen: false };
+    hasFen = true;
+    endIdx--;
+  } else if (
+    (lastBestIdx === 10 && lastP[10] >= 0.45) ||
+    (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.75)
+  ) {
+    hasFen = true;
+    endIdx--;
+  }
+
+  while (!strict && endIdx > 0) {
+    const tailCand = allCandidates[endIdx - 1];
+    const tailP = probs[endIdx - 1];
+    const { bestIdx: tailBestIdx } = topPred(tailP);
+    if (tailCand.wFrac >= 0.115 && tailBestIdx === 10 && tailP[10] >= 0.45) {
       hasFen = true;
       endIdx--;
-    } else if (
-      (lastBestIdx === 10 && lastP[10] >= 0.45) ||
-      (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.75)
-    ) {
-      hasFen = true;
-      endIdx--;
+    } else {
+      break;
     }
+  }
 
-    while (!strict && endIdx > 0) {
-      const tailCand = allCandidates[endIdx - 1];
-      const tailP = probs[endIdx - 1];
-      const { bestIdx: tailBestIdx } = topPred(tailP);
-      if (tailCand.wFrac >= 0.115 && tailBestIdx === 10 && tailP[10] >= 0.45) {
-        hasFen = true;
-        endIdx--;
-      } else {
-        break;
-      }
+  if (endIdx < 1 || endIdx > 2) {
+    return { score: null, hasFen };
+  }
+
+  let digits = "";
+  let confidence = 1;
+  for (let i = 0; i < endIdx; i++) {
+    const { bestIdx, bestVal } = topPred(probs[i]);
+    let runnerUp = 0;
+    if (portraitCrop) {
+      for (let c = 0; c < 11; c++) if (c !== bestIdx) runnerUp = Math.max(runnerUp, probs[i][c]);
     }
-
-    if (endIdx < 1 || endIdx > 2) {
+    if (bestIdx < 10 && bestVal >= (strict && !portraitCrop ? 0.84 : 0.55) && (!portraitCrop || bestVal - runnerUp >= 0.25)) {
+      digits += String(bestIdx);
+      confidence = Math.min(confidence, bestVal);
+    } else {
       return { score: null, hasFen };
     }
+  }
 
-    let digits = "";
-    let confidence = 1;
-    for (let i = 0; i < endIdx; i++) {
-      const { bestIdx, bestVal } = topPred(probs[i]);
-      if (bestIdx < 10 && bestVal >= (strict ? 0.84 : 0.55)) {
-        digits += String(bestIdx);
-        confidence = Math.min(confidence, bestVal);
-      } else {
-        return { score: null, hasFen };
-      }
-    }
+  const val = parseInt(digits, 10);
+  return { score: (Number.isInteger(val) && val >= 0 && val <= 84) ? val : null, hasFen, confidence };
+}
 
-    const val = parseInt(digits, 10);
-    return { score: (Number.isInteger(val) && val >= 0 && val <= 84) ? val : null, hasFen, confidence };
-  };
-
-  const primary = tryDecode(crop, 0.60, 0.50);
+export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = true) {
+  const hud = sideViewport(vp, "left", ry > 616);
+  const cropAt = (offset) => cropScoreGray(rgba, w, h, hud, 105, ry + offset, 155, 56);
+  const crop = cropAt(0);
+  const primary = decodeScoreCrop(crop, digitModel, 0.60, 0.50);
   if (primary.score !== null) return primary;
-  const retry = tryDecode(crop, 0.48, 0.40);
+  const retry = decodeScoreCrop(crop, digitModel, 0.48, 0.40);
   if (retry.score !== null) return {
     ...retry, hasFen: primary.hasFen || retry.hasFen,
   };
@@ -849,7 +854,7 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
   // Only accept a unique high-confidence value seen in distinct crops.
   const votes = new Map();
   for (const offset of [6, 12, -6, -12, 18, -18, 24, -24]) {
-    const result = tryDecode(cropAt(offset), 0.60, 0.50, true);
+    const result = decodeScoreCrop(cropAt(offset), digitModel, 0.60, 0.50, true);
     if (result.score === null) continue;
     const vote = votes.get(result.score) ?? { count: 0, best: result };
     vote.count++;
@@ -860,12 +865,44 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel) {
     const [vote] = votes.values();
     if (vote.count >= 2) return vote.best;
   }
+  if (usePortrait) {
+    const portraitScore = readScoreAtPortrait(rgba, w, h, vp, ry, digitModel);
+    if (portraitScore) return portraitScore;
+  }
   return {
     score: retry.score,
     confidence: retry.confidence,
     hasFen: primary.hasFen || retry.hasFen,
   };
 }
+
+export function readScoreAtPortrait(rgba, w, h, vp, ry, digitModel) {
+  const portrait = locateScorePortrait(rgba, w, h, vp, ry > 616);
+  if (portrait) {
+    const detected = new Map();
+    // Require the score-unit suffix and the same high-margin digits from distinct crops.
+    // Neutral brightness suppresses the colored turn glow near the lower score.
+    for (const size of [0.86, 1, 1.12]) for (const shift of [-0.06, 0, 0.06]) {
+      const sy = size * portrait.ry / 70, sx = size * portrait.rx / 70;
+      const cx = portrait.x + portrait.rx * 0.07;
+      const cy = portrait.y - portrait.ry * (1.47 + shift);
+      const view = { x: cx - 182.5 * sx, y: cy - 154 * sy, w: 2048 * sx, h: 1152 * sy };
+      const crop = cropScoreGray(rgba, w, h, view, 105, 168, 155, 56, true);
+      const result = decodeScoreCrop(crop, digitModel, 0.60, 0.50, true, true);
+      if (result.score === null) continue;
+      const accepted = detected.get(result.score) ?? { count: 0, best: result };
+      accepted.count++;
+      if (result.confidence > accepted.best.confidence) accepted.best = result;
+      detected.set(result.score, accepted);
+    }
+    if (detected.size === 1) {
+      const [vote] = detected.values();
+      if (vote.count >= 2) return vote.best;
+    }
+  }
+  return null;
+}
+
 
 function classifyUIProbs(p, minConf = 0.70, minMargin = 0.25) {
   let c1 = 0, p1 = -1, c2 = 0, p2 = -1;

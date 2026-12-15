@@ -436,7 +436,7 @@ export function cyanGlowEnergy(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
   return count > 0 ? sum / count : 0;
 }
 
-export function cropScoreGray(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
+export function cropScoreGray(rgba, w, h, vp, x2048, y1192, w2048, h1192, neutral = false) {
   const px0 = Math.max(0, Math.round(vp.x + (x2048 / 2048) * vp.w));
   const py0 = Math.max(0, Math.round(vp.y + ((y1192 - 40) / 1152) * vp.h));
   const px1 = Math.min(w, Math.round(vp.x + ((x2048 + w2048) / 2048) * vp.w));
@@ -448,7 +448,11 @@ export function cropScoreGray(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
     const sy = py0 + row;
     for (let col = 0; col < cw; col++) {
       const off = (sy * w + (px0 + col)) * 4;
-      luma[row * cw + col] = (0.299 * rgba[off] + 0.587 * rgba[off + 1] + 0.114 * rgba[off + 2]) / 255;
+      const r = rgba[off], g = rgba[off + 1], b = rgba[off + 2];
+      const low = Math.min(r, g, b);
+      luma[row * cw + col] = neutral
+        ? (Math.max(r, g, b) - low <= 55 ? low / 255 : 0)
+        : (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     }
   }
   // The glyph classifiers preserve shape when resizing. Undo any stretch
@@ -605,4 +609,49 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
   }
   const digitSegments = candidates.filter((s) => s.wFrac < 0.115);
   return { digitSegments, hasFen: candidates.some((s) => s.wFrac >= 0.115), allCandidates: candidates };
+}
+
+export function locateScorePortrait(rgba, w, h, table, lower) {
+  const hud = sideViewport(table, "left", lower);
+  // Portraits can be smaller than the fitted table and shift independently.
+  const unit = hud.h / 1152;
+  const [x0, y0] = gamePoint(hud, 178, lower ? 953 : 296);
+  if (unit < 0.2 || !Number.isFinite(x0 + y0)) return null;
+  const luminance = (x,y) => {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= w || y >= h) return 0;
+    const i = (y*w+x)*4;
+    return (rgba[i] + rgba[i+1] + rgba[i+2]) / 3;
+  };
+  const ticks = [-.72, -.48, -.24, 0, .24, .48, .72];
+  const edge = (x,y,nx,ny,rx,ry) => {
+    let n=0;
+    const thickness = Math.max(1, unit * 3);
+    for (const t of ticks) {
+      const px=x+nx*rx+ny*rx*t, py=y+ny*ry+nx*ry*t;
+      const tx = nx * thickness, ty = ny * thickness;
+      const hi = Math.max(luminance(px - tx, py - ty), luminance(px, py), luminance(px + tx, py + ty));
+      const outside=luminance(px+nx*thickness*3,py+ny*thickness*3);
+      const inside=luminance(px-nx*thickness*3,py-ny*thickness*3);
+      if(hi>152 && hi-Math.min(inside,outside)>46) n++;
+    }
+    return n;
+  };
+  let best=null;
+  const search=(x,y,rx,ry)=>{
+    const edges=[edge(x,y,0,-1,rx,ry),edge(x,y,0,1,rx,ry),
+      edge(x,y,-1,0,rx,ry),edge(x,y,1,0,rx,ry)];
+    if(edges[0]<4 || edges[1]<3 || Math.max(edges[2],edges[3])<4) return;
+    const rank=edges.reduce((a,b)=>a+b,0) - (Math.abs(x-x0)+Math.abs(y-y0)) / (unit*80);
+    if (!best || rank>best.rank) best={x,y,rx,ry,rank,edges};
+  };
+  const step=Math.max(2,Math.round(unit*5));
+  for(let dx=-unit*82;dx<=unit*82;dx+=step)
+    for(let dy=-unit*130;dy<=unit*130;dy+=step)
+      for(let s=48;s<=82;s+=5) search(x0+dx,y0+dy,s*unit*hud.w/hud.h*9/16,s*unit);
+  if(!best) return null;
+  const coarse=best;
+  for(let dx=-step;dx<=step;dx++)for(let dy=-step;dy<=step;dy++)
+    for(let ds=-2;ds<=2;ds++) search(coarse.x+dx,coarse.y+dy,coarse.rx+ds,coarse.ry+ds);
+  return best;
 }
