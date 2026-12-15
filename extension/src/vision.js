@@ -5,6 +5,7 @@ import { recognizeCards, recognizeMeta, recognizeSettlement } from "./recognizer
 export function createRecognizer({ cards, digits, ui }) {
   cards._gpuRunner = createWebGLCardRunner(cards, runModelCPU);
   let cache = {};
+  let hudCache = {};
   let refreshAt = 0;
   return ({ rgba, w, h, reset, recheck }) => {
     const now = performance.now();
@@ -12,12 +13,13 @@ export function createRecognizer({ cards, digits, ui }) {
       cache = {};
       refreshAt = now + 2000;
     }
+    if (reset) hudCache = {};
     let checkedSettlement;
     const det = recognizeCards(rgba, w, h, cards, cache, recheck, viewport => {
       checkedSettlement = recognizeSettlement(rgba, w, h, digits, ui, viewport);
       return checkedSettlement?.ourScore != null && checkedSettlement.theirScore != null;
     });
-    const meta = recognizeMeta(rgba, w, h, det.reading, digits, det.viewport, ui, checkedSettlement);
+    const meta = recognizeMeta(rgba, w, h, det.reading, digits, det.viewport, ui, checkedSettlement, hudCache);
     return { det, meta };
   };
 }
@@ -34,8 +36,8 @@ export function drawSourceRGBA(source) {
   }
   const capCanvas = capCtx.canvas;
   // On ultrawide displays the table occupies only the middle of the frame.
-  // Retain up to 1152 lines there, with a width cap for multi-monitor shares.
-  const scale = Math.min(1, 2880 / srcW, Math.max(2048 / srcW, 1152 / srcH));
+  // Retain up to 1152 lines there, while preserving 1080p height on 32:9 monitors.
+  const scale = Math.min(1, 3840 / srcW, Math.max(2048 / srcW, 1152 / srcH));
   const w = Math.max(320, Math.round(srcW * scale));
   const h = Math.max(200, Math.round(srcH * scale));
   if (capCanvas.width !== w || capCanvas.height !== h) {

@@ -19,6 +19,8 @@ import {
   fuseVisualLockedSlots,
   fuseMetaReadings,
   recoverSameMatchBoardRanks,
+  recoverSameMatchHandRanks,
+  resolveMetaScoresWithPrior,
 } from "./src/state_machine.js";
 import {
   PortauPosition,
@@ -1585,7 +1587,8 @@ async function pollOnce() {
       return;
     }
     samples = (cardConflict || metaConflict) && current.inGame ? samples.slice(-2) : [];
-    const meta = fuseMetaReadings(metas);
+    let meta = fuseMetaReadings(metas);
+    meta = resolveMetaScoresWithPrior(meta, metas, reading, stateMachine.lastCommitted);
     const fusedLocks = fuseVisualLockedSlots(visLocks);
     if (reading.board.includes("?") && stateMachine.lastCommitted && detailedFrames.length > 0) {
       const avgBoardEmptyProbs = new Array(13).fill(1);
@@ -1609,6 +1612,31 @@ async function pollOnce() {
         reading,
         avgBoardEmptyProbs,
         avgBoardJokerProbs,
+        stateMachine.lastCommitted,
+        meta
+      );
+    }
+    if (reading.ours.includes("?") && stateMachine.lastCommitted && detailedFrames.length > 0) {
+      const avgOurProbs = Array.from({ length: 4 }, () => null);
+      for (let i = 0; i < 4; i++) {
+        const sum = new Float32Array(15);
+        let cnt = 0;
+        for (const f of detailedFrames) {
+          const p = f.ourProbs?.[i] ?? f.ourPredictions?.[i]?.probs;
+          if (p && p.length >= 15) {
+            for (let c = 0; c < 15; c++) sum[c] += p[c];
+            cnt++;
+          }
+        }
+        if (cnt > 0) {
+          for (let c = 0; c < 15; c++) sum[c] /= cnt;
+          avgOurProbs[i] = sum;
+        }
+      }
+      reading = recoverSameMatchHandRanks(
+        reading,
+        avgOurProbs,
+        lastPatches,
         stateMachine.lastCommitted,
         meta
       );

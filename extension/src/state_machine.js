@@ -355,6 +355,133 @@ export function recoverSameMatchBoardRanks(reading, boardEmptyProbs, boardJokerP
   return changed ? { ...reading, board: nextBoard } : reading;
 }
 
+export function recoverSameMatchHandRanks(reading, ourProbs, currPatches, prevSnapshot, meta) {
+  if (
+    !prevSnapshot?.reading?.ours ||
+    prevSnapshot.reading.ours.length !== 4 ||
+    !meta?.inGame ||
+    !reading?.ours ||
+    reading.ours.length !== 4 ||
+    !reading.ours.includes("?")
+  ) {
+    return reading;
+  }
+
+  const scoresReset =
+    meta.ourScore === 0 &&
+    meta.theirScore === 0 &&
+    ((prevSnapshot.ourScore ?? 0) > 0 || (prevSnapshot.theirScore ?? 0) > 0);
+  if (scoresReset) return reading;
+
+  const scoresShrankSharply =
+    (prevSnapshot.ourScore != null && meta.ourScore != null && prevSnapshot.ourScore - meta.ourScore >= 5) ||
+    (prevSnapshot.theirScore != null && meta.theirScore != null && prevSnapshot.theirScore - meta.theirScore >= 5);
+  if (scoresShrankSharply) return reading;
+
+  if (meta.ourScore !== null && prevSnapshot.ourScore !== null && meta.ourScore !== prevSnapshot.ourScore) {
+    return reading;
+  }
+
+  for (let s = 0; s < 13; s++) {
+    const curr = reading.board?.[s];
+    const prev = prevSnapshot.reading.board?.[s];
+    if (curr && curr !== "?" && curr !== prev) return reading;
+  }
+
+  const counts = new Map();
+  for (const c of [...(reading.board ?? []), ...reading.ours, ...(reading.theirs ?? [])]) {
+    if (c !== "." && c !== "?" && c !== "*" && c !== "Joker") {
+      counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+  }
+  let jokerCount = [...(reading.board ?? []), ...reading.ours, ...(reading.theirs ?? [])]
+    .filter((c) => c === "*" || c === "Joker").length;
+
+  let changed = false;
+  const nextOurs = reading.ours.slice();
+  for (let i = 0; i < 4; i++) {
+    if (nextOurs[i] !== "?") continue;
+    const prevRank = prevSnapshot.reading.ours[i];
+    if (!prevRank || prevRank === "?") continue;
+    if (prevRank === "Joker" ? jokerCount >= 4 : (counts.get(prevRank) ?? 0) >= 4) continue;
+
+    const patchMatch =
+      prevSnapshot.ourPatches?.[i]?.length > 0 &&
+      currPatches?.[i]?.length === prevSnapshot.ourPatches[i].length &&
+      cardPatchL1Diff(prevSnapshot.ourPatches[i], currPatches[i]) < 0.035;
+
+    let probMatch = false;
+    const p = ourProbs?.[i];
+    if (p && p.length >= 15 && p[14] < 0.35) {
+      const cls = prevRank === "Joker" ? 13 : RANKS.indexOf(prevRank);
+      if (cls >= 0) {
+        let maxOther = 0;
+        for (let c = 0; c < 14; c++) {
+          if (c !== cls && p[c] > maxOther) maxOther = p[c];
+        }
+        if (p[cls] >= 0.45 && p[cls] - maxOther >= 0.15) probMatch = true;
+      }
+    }
+
+    if (patchMatch || probMatch) {
+      nextOurs[i] = prevRank;
+      if (prevRank === "Joker") jokerCount++;
+      else counts.set(prevRank, (counts.get(prevRank) ?? 0) + 1);
+      changed = true;
+    }
+  }
+
+  return changed ? { ...reading, ours: nextOurs } : reading;
+}
+
+export function resolveMetaScoresWithPrior(meta, rawMetas, reading, prevSnapshot) {
+  if (!meta?.inGame || !prevSnapshot?.reading?.board || !reading?.board) return meta;
+  if (meta.ourScore !== null && meta.theirScore !== null) return meta;
+
+  const addedSlots = [];
+  for (let s = 0; s < 13; s++) {
+    const oldCell = prevSnapshot.reading.board[s];
+    const newCell = reading.board[s];
+    if (newCell === "?" || oldCell === newCell) continue;
+    if (oldCell === ".") addedSlots.push(s);
+    else if (!(oldCell === "*" && newCell === RANKS[s])) return meta;
+  }
+
+  let ourAllowed = null;
+  let theirAllowed = null;
+  if (addedSlots.length === 0) {
+    theirAllowed = new Set([0]);
+    ourAllowed = (meta.turn === "ours" || prevSnapshot.turn === "ours") ? new Set([0, -1]) : new Set([0]);
+  } else if (addedSlots.length === 1) {
+    const pts = slotPoints(prevSnapshot.reading.board, addedSlots[0]);
+    if (pts === null) return meta;
+    ourAllowed = new Set([0, pts]);
+    theirAllowed = new Set([0, pts]);
+  } else {
+    return meta;
+  }
+
+  const pickSingleValid = (key, prevScore, allowed) => {
+    if (prevScore === null || prevScore === undefined) return null;
+    const vals = new Set();
+    for (const m of rawMetas) {
+      const v = m?.[key];
+      if (v !== null && v !== undefined) vals.add(v);
+    }
+    if (vals.size !== 1) return null;
+    const [val] = vals;
+    return allowed.has(val - prevScore) ? val : null;
+  };
+
+  let ourScore = meta.ourScore;
+  let theirScore = meta.theirScore;
+  if (ourScore === null) ourScore = pickSingleValid("ourScore", prevSnapshot.ourScore, ourAllowed);
+  if (theirScore === null) theirScore = pickSingleValid("theirScore", prevSnapshot.theirScore, theirAllowed);
+  return (ourScore === meta.ourScore && theirScore === meta.theirScore)
+    ? meta
+    : { ...meta, ourScore, theirScore };
+}
+
 /** `reason` stays plain text in CONTRACT_LANG for logs/tests; `reasonSpec` is what the UI renders. */
 function ignored(reasonSpec) {
   return { kind: "ignored", reason: resolve(reasonSpec, CONTRACT_LANG), reasonSpec };

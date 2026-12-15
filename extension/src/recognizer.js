@@ -12,6 +12,7 @@ import {
   detectGameBounds,
   detectViewport,
   sideViewport,
+  portraitViewport,
   locateScorePortrait,
   detectOurHandLockedCount,
   extractQuadBilinear,
@@ -198,6 +199,30 @@ export function constrainedDecode21(handProbs, boardProbs) {
       }
     }
     if (!swapped) break;
+  }
+
+  // 4. 56-card conservation elimination rescue for unknown hand slots
+  if (counts.some((cnt) => cnt >= 4)) {
+    for (let i = 0; i < 8; i++) {
+      if (decoded[i] !== -1) continue;
+      const p = handProbs?.[i];
+      if (!p || p.length < 15 || p[EMPTY_CLASS_INDEX] >= 0.50) continue;
+      let elimMass = 0;
+      let c1 = -1, p1 = -1, p2 = -1;
+      for (let c = 0; c < 14; c++) {
+        if (counts[c] >= 4) {
+          elimMass += p[c];
+          continue;
+        }
+        const v = p[c];
+        if (v > p1) { p2 = p1; p1 = v; c1 = c; }
+        else if (v > p2) { p2 = v; }
+      }
+      if (c1 >= 0 && elimMass >= 0.10 && p1 >= 0.58 && (p1 - Math.max(0, p2)) >= 0.25 && (p1 + elimMass) >= 0.72) {
+        decoded[i] = c1;
+        counts[c1]++;
+      }
+    }
   }
 
   const theirs = new Array(4);
@@ -498,15 +523,16 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
 
   if (!settled && unknownTotal > 0 && unknownTotal <= 14) {
     // Stage 0: On-demand dim-card white-point exposure compensation
+    const dimSlotSet = new Set();
     const dimSlots = [];
     const dimPatches = [];
     for (const i of unknownHandIndices) {
       const dp = makeDimCompensatedPatch(activePatches[i]);
-      if (dp) { dimSlots.push(i); dimPatches.push(dp); }
+      if (dp) { dimSlotSet.add(i); dimSlots.push(i); dimPatches.push(dp); }
     }
     for (const i of unknownBoardIndices) {
       const dp = makeDimCompensatedPatch(activePatches[8 + i]);
-      if (dp) { dimSlots.push(8 + i); dimPatches.push(dp); }
+      if (dp) { dimSlotSet.add(8 + i); dimSlots.push(8 + i); dimPatches.push(dp); }
     }
     if (dimPatches.length > 0) {
       const dimProbs = runModel(cardModel, packBatch(dimPatches), dimPatches.length, 3);
@@ -549,28 +575,42 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
 
     // Stage 1 & 2: Two-stage micro-shift rescue with pooled consensus for remaining unknown slots
     if (unknownHandIndices.length > 0 || unknownBoardIndices.length > 0) {
-      const sampleMicroShifts = (shifts, hIndices, bIndices) => {
+      const sampleMicroShifts = (shiftsForHand, shiftsForBoard, hIndices, bIndices) => {
         const rescuePatches = [];
+        const hCounts = [];
+        const bCounts = [];
         for (const i of hIndices) {
-          for (const [dx, dy] of shifts) rescuePatches.push(extractQuadBilinear(rgba, w, h, vp, activeHandQuads[i], dx, dy));
+          const shifts = shiftsForHand(i);
+          const isDim = dimSlotSet.has(i);
+          hCounts.push(shifts.length);
+          for (const [dx, dy] of shifts) {
+            const p = extractQuadBilinear(rgba, w, h, vp, activeHandQuads[i], dx, dy);
+            rescuePatches.push(isDim ? (makeDimCompensatedPatch(p) ?? p) : p);
+          }
         }
         for (const i of bIndices) {
-          for (const [dx, dy] of shifts) rescuePatches.push(extractQuadBilinear(rgba, w, h, vp, boardQuads[i], dx, dy));
+          const shifts = shiftsForBoard(i);
+          const isDim = dimSlotSet.has(8 + i);
+          bCounts.push(shifts.length);
+          for (const [dx, dy] of shifts) {
+            const p = extractQuadBilinear(rgba, w, h, vp, boardQuads[i], dx, dy);
+            rescuePatches.push(isDim ? (makeDimCompensatedPatch(p) ?? p) : p);
+          }
         }
         const handMap = new Map();
         const boardMap = new Map();
         if (!rescuePatches.length) return { handMap, boardMap };
         const rescueProbs = runModel(cardModel, packBatch(rescuePatches), rescuePatches.length, 3);
         let cursor = 0;
-        for (const i of hIndices) {
+        for (let hi = 0; hi < hIndices.length; hi++) {
           const list = [];
-          for (let s = 0; s < shifts.length; s++) list.push(rescueProbs[cursor++]);
-          handMap.set(i, list);
+          for (let s = 0; s < hCounts[hi]; s++) list.push(rescueProbs[cursor++]);
+          handMap.set(hIndices[hi], list);
         }
-        for (const i of bIndices) {
+        for (let bi = 0; bi < bIndices.length; bi++) {
           const list = [];
-          for (let s = 0; s < shifts.length; s++) list.push(rescueProbs[cursor++]);
-          boardMap.set(i, list);
+          for (let s = 0; s < bCounts[bi]; s++) list.push(rescueProbs[cursor++]);
+          boardMap.set(bIndices[bi], list);
         }
         return { handMap, boardMap };
       };
@@ -588,7 +628,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
 
       // Stage 1: 4 orthogonal micro-shifts
       const stage1Shifts = [[-4, 0], [4, 0], [0, -4], [0, 4]];
-      const stage1 = sampleMicroShifts(stage1Shifts, unknownHandIndices, unknownBoardIndices);
+      const stage1 = sampleMicroShifts(() => stage1Shifts, () => stage1Shifts, unknownHandIndices, unknownBoardIndices);
       const remHands = [];
       const remBoard = [];
 
@@ -625,10 +665,17 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
         }
       }
 
-      // Stage 2: 6 diagonal + horizontal micro-shifts pooled with Stage 1 (10 total)
+      // Stage 2: diagonal, horizontal, vertical and hover-lift shifts pooled with Stage 1
       if (remHands.length > 0 || remBoard.length > 0) {
-        const stage2Shifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0]];
-        const stage2 = sampleMicroShifts(stage2Shifts, remHands, remBoard);
+        const stage2BoardShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -7], [0, 7]];
+        const stage2TheirShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -8], [0, 8]];
+        const stage2OurShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -8], [0, 8], [0, -14], [0, -20]];
+        const stage2 = sampleMicroShifts(
+          (i) => (i >= 4 ? stage2OurShifts : stage2TheirShifts),
+          () => stage2BoardShifts,
+          remHands,
+          remBoard
+        );
 
         for (const h of remHands) {
           const all10 = [...(stage1.handMap.get(h) ?? []), ...(stage2.handMap.get(h) ?? [])];
@@ -767,12 +814,18 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   const stride = DIGIT_W * DIGIT_H;
 
   const topPred = (p) => {
-    let bestIdx = 0, bestVal = -1, maxDigit = 0;
+    let bestIdx = 0, bestVal = -1, runnerUp = 0, maxDigit = 0;
     for (let c = 0; c < 11; c++) {
-      if (p[c] > bestVal) { bestVal = p[c]; bestIdx = c; }
+      if (p[c] > bestVal) {
+        runnerUp = Math.max(0, bestVal);
+        bestVal = p[c];
+        bestIdx = c;
+      } else if (p[c] > runnerUp) {
+        runnerUp = p[c];
+      }
       if (c < 10 && p[c] > maxDigit) maxDigit = p[c];
     }
-    return { bestIdx, bestVal, maxDigit };
+    return { bestIdx, bestVal, runnerUp, maxDigit };
   };
 
   const segRes = extractScoreDigitSegments(pixels, relThresh, minAbsThresh);
@@ -792,7 +845,10 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   const { bestIdx: lastBestIdx, maxDigit: lastMaxDigit } = topPred(lastP);
 
   if (strict) {
-    if (lastBestIdx !== 10 || lastP[10] < 0.66) return { score: null, hasFen: false };
+    const strictFen =
+      (lastBestIdx === 10 && lastP[10] >= 0.62) ||
+      (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.65 && lastP[10] >= 0.45);
+    if (!strictFen) return { score: null, hasFen: false };
     hasFen = true;
     endIdx--;
   } else if (
@@ -803,11 +859,11 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
     endIdx--;
   }
 
-  while (!strict && endIdx > 0) {
+  while (!strict && endIdx > 1) {
     const tailCand = allCandidates[endIdx - 1];
     const tailP = probs[endIdx - 1];
     const { bestIdx: tailBestIdx } = topPred(tailP);
-    if (tailCand.wFrac >= 0.115 && tailBestIdx === 10 && tailP[10] >= 0.45) {
+    if (tailCand.wFrac >= 0.115 && tailCand.x1Frac >= 0.46 && tailBestIdx === 10 && tailP[10] >= 0.45) {
       hasFen = true;
       endIdx--;
     } else {
@@ -819,27 +875,88 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
     return { score: null, hasFen };
   }
 
+  for (let i = 0; i < endIdx; i++) {
+    if (allCandidates[i].clipped) return { score: null, hasFen: false };
+  }
+
+  const acceptDigit = (pred) => {
+    if (pred.bestIdx >= 10) return false;
+    if (!strict && !hasFen) return pred.bestVal >= 0.80 && pred.bestVal - pred.runnerUp >= 0.35;
+    if (pred.bestVal < (strict && !portraitCrop ? 0.84 : 0.55)) return false;
+    return !portraitCrop || pred.bestVal - pred.runnerUp >= 0.25;
+  };
+
   let digits = "";
   let confidence = 1;
+  let failed = false;
   for (let i = 0; i < endIdx; i++) {
-    const { bestIdx, bestVal } = topPred(probs[i]);
-    let runnerUp = 0;
-    if (portraitCrop) {
-      for (let c = 0; c < 11; c++) if (c !== bestIdx) runnerUp = Math.max(runnerUp, probs[i][c]);
-    }
-    if (bestIdx < 10 && bestVal >= (strict && !portraitCrop ? 0.84 : 0.55) && (!portraitCrop || bestVal - runnerUp >= 0.25)) {
-      digits += String(bestIdx);
-      confidence = Math.min(confidence, bestVal);
+    const pred = topPred(probs[i]);
+    if (acceptDigit(pred)) {
+      digits += String(pred.bestIdx);
+      confidence = Math.min(confidence, pred.bestVal);
     } else {
-      return { score: null, hasFen };
+      failed = true;
+      break;
     }
   }
+
+  // Try valley-splitting a touching two-digit cluster before the score suffix.
+  if (failed && endIdx === 1 && hasFen && allCandidates[0].wFrac >= 0.125 && allCandidates[0].a != null) {
+    const cand = allCandidates[0];
+    const bw = cand.b - cand.a;
+    if (bw >= 5 && pixels.luma && pixels.width) {
+      const loCol = cand.a + Math.max(2, Math.floor(bw * 0.30));
+      const hiCol = Math.min(cand.b - 2, cand.a + Math.ceil(bw * 0.70));
+      let splitX = -1, minColSum = Infinity;
+      for (let x = loCol; x <= hiCol; x++) {
+        let sum = 0;
+        for (let y = cand.ya; y < cand.yb; y++) sum += pixels.luma[y * pixels.width + x];
+        if (sum < minColSum) { minColSum = sum; splitX = x; }
+      }
+      if (splitX - cand.a >= 2 && cand.b - splitX >= 2) {
+        const splitBatch = new Float32Array(2 * stride);
+        splitBatch.set(resizeDigitBox(pixels.luma, pixels.width, Math.max(0, cand.a - 1), splitX, cand.ya, cand.yb), 0);
+        splitBatch.set(resizeDigitBox(pixels.luma, pixels.width, splitX, Math.min(pixels.width, cand.b + 1), cand.ya, cand.yb), stride);
+        const splitProbs = runModel(digitModel, splitBatch, 2, 1);
+        const p0 = topPred(splitProbs[0]);
+        const p1 = topPred(splitProbs[1]);
+        if (p0.bestIdx < 10 && p1.bestIdx < 10 && p0.bestVal >= 0.70 && p1.bestVal >= 0.70 &&
+            (!portraitCrop || (p0.bestVal - p0.runnerUp >= 0.25 && p1.bestVal - p1.runnerUp >= 0.25))) {
+          digits = `${p0.bestIdx}${p1.bestIdx}`;
+          confidence = Math.min(p0.bestVal, p1.bestVal);
+          failed = false;
+        }
+      }
+    }
+  }
+
+  if (failed) return { score: null, hasFen };
 
   const val = parseInt(digits, 10);
   return { score: (Number.isInteger(val) && val >= 0 && val <= 84) ? val : null, hasFen, confidence };
 }
 
-export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = true) {
+function addScoreVote(votes, result) {
+  if (result.score === null) return;
+  const entry = votes.get(result.score) ?? { count: 0, sumConf: 0, best: result };
+  entry.count++;
+  entry.sumConf += result.confidence ?? 0;
+  if (result.confidence > entry.best.confidence) entry.best = result;
+  votes.set(result.score, entry);
+}
+
+function pickConsensusScore(votes) {
+  if (!votes.size) return null;
+  const entries = [...votes.values()].sort((a, b) => (b.count - a.count) || (b.sumConf - a.sumConf));
+  const top = entries[0];
+  if (top.count < 2) return null;
+  if (entries.length === 1 || (top.count >= entries[1].count * 2 && top.best.confidence >= 0.80)) {
+    return top.best;
+  }
+  return null;
+}
+
+export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = true, cachedPortrait = null) {
   const hud = sideViewport(vp, "left", ry > 616);
   const cropAt = (offset) => cropScoreGray(rgba, w, h, hud, 105, ry + offset, 155, 56);
   const crop = cropAt(0);
@@ -851,22 +968,16 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
   };
 
   // A clipped HUD on some aspect ratios can move the score vertically.
-  // Only accept a unique high-confidence value seen in distinct crops.
+  // Accept a dominant high-confidence value seen across distinct crops.
   const votes = new Map();
   for (const offset of [6, 12, -6, -12, 18, -18, 24, -24]) {
-    const result = decodeScoreCrop(cropAt(offset), digitModel, 0.60, 0.50, true);
-    if (result.score === null) continue;
-    const vote = votes.get(result.score) ?? { count: 0, best: result };
-    vote.count++;
-    if (result.confidence > vote.best.confidence) vote.best = result;
-    votes.set(result.score, vote);
+    addScoreVote(votes, decodeScoreCrop(cropAt(offset), digitModel, 0.60, 0.50, true));
   }
-  if (votes.size === 1) {
-    const [vote] = votes.values();
-    if (vote.count >= 2) return vote.best;
-  }
+  const consensus = pickConsensusScore(votes);
+  if (consensus) return consensus;
+
   if (usePortrait) {
-    const portraitScore = readScoreAtPortrait(rgba, w, h, vp, ry, digitModel);
+    const portraitScore = readScoreAtPortrait(rgba, w, h, vp, ry, digitModel, cachedPortrait);
     if (portraitScore) return portraitScore;
   }
   return {
@@ -876,31 +987,39 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
   };
 }
 
-export function readScoreAtPortrait(rgba, w, h, vp, ry, digitModel) {
-  const portrait = locateScorePortrait(rgba, w, h, vp, ry > 616);
-  if (portrait) {
+function tryReadAtLocatedPortrait(rgba, w, h, portrait, digitModel) {
+  const passes = [
+    [true, 0.60, 0.50],
+    [true, 0.48, 0.36],
+    [false, 0.60, 0.45],
+  ];
+  for (const [neutral, relThresh, minAbsThresh] of passes) {
     const detected = new Map();
-    // Require the score-unit suffix and the same high-margin digits from distinct crops.
-    // Neutral brightness suppresses the colored turn glow near the lower score.
-    for (const size of [0.86, 1, 1.12]) for (const shift of [-0.06, 0, 0.06]) {
-      const sy = size * portrait.ry / 70, sx = size * portrait.rx / 70;
-      const cx = portrait.x + portrait.rx * 0.07;
-      const cy = portrait.y - portrait.ry * (1.47 + shift);
-      const view = { x: cx - 182.5 * sx, y: cy - 154 * sy, w: 2048 * sx, h: 1152 * sy };
-      const crop = cropScoreGray(rgba, w, h, view, 105, 168, 155, 56, true);
-      const result = decodeScoreCrop(crop, digitModel, 0.60, 0.50, true, true);
-      if (result.score === null) continue;
-      const accepted = detected.get(result.score) ?? { count: 0, best: result };
-      accepted.count++;
-      if (result.confidence > accepted.best.confidence) accepted.best = result;
-      detected.set(result.score, accepted);
+    for (const size of [0.86, 1, 1.12]) {
+      for (const shift of [-0.06, 0, 0.06]) {
+        const sy = size * portrait.ry / 70, sx = size * portrait.rx / 70;
+        const cx = portrait.x + portrait.rx * 0.07;
+        const cy = portrait.y - portrait.ry * (1.47 + shift);
+        const view = { x: cx - 182.5 * sx, y: cy - 154 * sy, w: 2048 * sx, h: 1152 * sy };
+        const crop = cropScoreGray(rgba, w, h, view, 105, 168, 155, 56, neutral);
+        const result = decodeScoreCrop(crop, digitModel, relThresh, minAbsThresh, true, true);
+        addScoreVote(detected, result);
+      }
     }
-    if (detected.size === 1) {
-      const [vote] = detected.values();
-      if (vote.count >= 2) return vote.best;
-    }
+    const consensus = pickConsensusScore(detected);
+    if (consensus) return { ...consensus, portrait };
   }
   return null;
+}
+
+export function readScoreAtPortrait(rgba, w, h, vp, ry, digitModel, cachedPortrait = null) {
+  if (cachedPortrait) {
+    const hit = tryReadAtLocatedPortrait(rgba, w, h, cachedPortrait, digitModel);
+    if (hit) return hit;
+  }
+  const portrait = locateScorePortrait(rgba, w, h, vp, ry > 616);
+  if (!portrait) return null;
+  return tryReadAtLocatedPortrait(rgba, w, h, portrait, digitModel);
 }
 
 
@@ -1258,13 +1377,29 @@ function readSettlement(rgba, w, h, digitModel, uiModel, vp, retry = null) {
   };
 }
 
-export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, uiModel = null, checkedSettlement) {
+export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, uiModel = null, checkedSettlement, hudCache = null) {
   const vp = viewport ?? detectViewport(rgba, w, h);
-  const theirRes = decodeScoreRegion(rgba, w, h, vp, 168, digitModel);
-  const ourRes = decodeScoreRegion(rgba, w, h, vp, 822, digitModel);
+  const boardKnown = reading?.board?.filter((x) => x !== "?").length ?? 0;
+  const handsKnown = [...(reading?.ours ?? []), ...(reading?.theirs ?? [])].filter((x) => x !== "?").length;
+  const usePortrait = reading == null || boardKnown >= 4 || handsKnown >= 2;
 
-  const left = sideViewport(vp, "left");
-  const lowerLeft = sideViewport(vp, "left", true);
+  const vpKey = `${w}x${h}:${Math.round(vp.x)},${Math.round(vp.y)},${Math.round(vp.w)},${Math.round(vp.h)}`;
+  if (hudCache && hudCache.vpKey !== vpKey) {
+    hudCache.vpKey = vpKey;
+    hudCache.theirPortrait = null;
+    hudCache.ourPortrait = null;
+  }
+
+  const theirRes = decodeScoreRegion(rgba, w, h, vp, 168, digitModel, usePortrait, hudCache?.theirPortrait ?? null);
+  const ourRes = decodeScoreRegion(rgba, w, h, vp, 822, digitModel, usePortrait, hudCache?.ourPortrait ?? null);
+
+  if (hudCache) {
+    if (theirRes.portrait) hudCache.theirPortrait = theirRes.portrait;
+    if (ourRes.portrait) hudCache.ourPortrait = ourRes.portrait;
+  }
+
+  const left = theirRes.portrait ? portraitViewport(theirRes.portrait, false) : sideViewport(vp, "left");
+  const lowerLeft = ourRes.portrait ? portraitViewport(ourRes.portrait, true) : sideViewport(vp, "left", true);
   const ourGlow = cyanGlowEnergy(rgba, w, h, lowerLeft, 44, 915, 36, 65)
     + cyanGlowEnergy(rgba, w, h, lowerLeft, 222, 915, 36, 65);
   const oppGlow = cyanGlowEnergy(rgba, w, h, left, 44, 260, 36, 65)
@@ -1321,8 +1456,6 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
   }
 
   const hasUISignals = uiModel ? (hasUIText || hasScoreSignals) : (hasScoreSignals || turn !== "unknown");
-  const boardKnown = reading?.board?.filter((x) => x !== "?").length ?? 0;
-  const handsKnown = [...(reading?.ours ?? []), ...(reading?.theirs ?? [])].filter((x) => x !== "?").length;
   const inGame = hasUISignals && boardKnown >= 10 && handsKnown >= 6;
   let settlement = null;
   if (!inGame && uiModel) {

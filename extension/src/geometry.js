@@ -88,42 +88,86 @@ function frameBounds(rgba, w, h) {
   }
   if (consec < minBarHeight || topBar === scanH) topBar = 0;
 
-  // A darkened capture can carry the same neutral window chrome below
-  // the normal white threshold. Only trim a flat band attached to the
-  // top edge, with an actual transition to different pixels below it.
-  if (!topBar) {
-    const flatGray = (y, reference) => {
+  const flatGrayBand = (startY, stepY, minH, limit) => {
+    const samples = [];
+    for (let x = xStart; x < xEnd; x += 8) {
+      const i = (startY * w + x) * 4;
+      samples.push(Math.min(rgba[i], rgba[i + 1], rgba[i + 2]));
+    }
+    samples.sort((a, b) => a - b);
+    const gray = samples[samples.length >> 1];
+    if (gray < 140 || gray > 180) return 0;
+    const isFlatGray = (y) => {
       let matches = 0, total = 0;
       for (let x = xStart; x < xEnd; x += 8) {
         const i = (y * w + x) * 4;
         const lo = Math.min(rgba[i], rgba[i + 1], rgba[i + 2]);
         const hi = Math.max(rgba[i], rgba[i + 1], rgba[i + 2]);
-        if (hi - lo < 18 && Math.abs(lo - reference) <= 12) matches++;
+        if (hi - lo < 18 && Math.abs(lo - gray) <= 12) matches++;
         total++;
       }
       return matches > total * 0.80;
     };
-    const samples = [];
-    for (let x = xStart; x < xEnd; x += 8) {
-      const i = x * 4;
-      samples.push(Math.min(rgba[i], rgba[i + 1], rgba[i + 2]));
-    }
-    samples.sort((a, b) => a - b);
-    const gray = samples[samples.length >> 1];
-    if (gray >= 140 && gray <= 180 && flatGray(0, gray)) {
-      const limit = Math.min(scanH - 2, Math.floor(h * 0.09));
-      let y = 1;
-      while (y < limit && flatGray(y, gray)) y++;
-      if (y >= minBarHeight && y < limit && !flatGray(y + 1, gray)) topBar = y;
-    }
+    if (!isFlatGray(startY)) return 0;
+    let count = 1;
+    while (count < limit && isFlatGray(startY + count * stepY)) count++;
+    return count >= minH && count < limit && !isFlatGray(startY + (count + 1) * stepY) ? count : 0;
+  };
+
+  // A darkened capture can carry the same neutral window chrome below
+  // the normal white threshold. Only trim a flat band attached to the
+  // top edge, with an actual transition to different pixels below it.
+  if (!topBar) {
+    topBar = flatGrayBand(0, 1, minBarHeight, Math.min(scanH - 2, Math.floor(h * 0.09)));
   }
 
-  // A full desktop capture can include both the title bar and a light taskbar.
+  // A full desktop capture can include a light/gray taskbar independently of the title bar.
   let bottomBar = 0;
-  if (topBar) {
-    while (bottomBar < scanH && isLightBarRow(h - 1 - bottomBar)) bottomBar++;
-    if (bottomBar < minBarHeight || bottomBar === scanH) bottomBar = 0;
+  while (bottomBar < scanH && isLightBarRow(h - 1 - bottomBar)) bottomBar++;
+  if (bottomBar < minBarHeight || bottomBar === scanH) {
+    bottomBar = flatGrayBand(h - 1, -1, minBarHeight, Math.min(scanH - 2, Math.floor(h * 0.09)));
   }
+
+  // Detect solid/low-variance dark or colored window chrome at top or bottom
+  // edges without altering default bounds unless table card edges confirm it.
+  const detectFlatEdgeStrip = (fromBottom) => {
+    const startY = fromBottom ? h - 1 : 0;
+    const stepY = fromBottom ? -1 : 1;
+    const limit = Math.min(scanH - 2, Math.floor(h * 0.09));
+    if (limit <= minBarHeight) return 0;
+    const rs = [], gs = [], bs = [];
+    for (let x = xStart; x < xEnd; x += 8) {
+      const i = (startY * w + x) * 4;
+      rs.push(rgba[i]); gs.push(rgba[i + 1]); bs.push(rgba[i + 2]);
+    }
+    rs.sort((a, b) => a - b);
+    gs.sort((a, b) => a - b);
+    bs.sort((a, b) => a - b);
+    const mid = rs.length >> 1;
+    const mr = rs[mid], mg = gs[mid], mb = bs[mid];
+    if (Math.max(mr, mg, mb) < 16) return 0;
+    const isFlatRow = (y) => {
+      let matches = 0, total = 0;
+      for (let x = xStart; x < xEnd; x += 8) {
+        const i = (y * w + x) * 4;
+        if (Math.abs(rgba[i] - mr) <= 14 && Math.abs(rgba[i + 1] - mg) <= 14 && Math.abs(rgba[i + 2] - mb) <= 14) {
+          matches++;
+        }
+        total++;
+      }
+      return total > 0 && matches > total * 0.80;
+    };
+    if (!isFlatRow(startY)) return 0;
+    let count = 1;
+    while (count < limit && isFlatRow(startY + count * stepY)) count++;
+    if (count >= minBarHeight && count < limit &&
+        !isFlatRow(startY + count * stepY) && !isFlatRow(startY + (count + 1) * stepY)) {
+      return count;
+    }
+    return 0;
+  };
+  const darkTop = topBar ? 0 : detectFlatEdgeStrip(false);
+  const darkBottom = bottomBar ? 0 : detectFlatEdgeStrip(true);
 
   // A dimmed results screen is also nearly black, but the table still has
   // texture. Require a flat band (allowing some video compression noise).
@@ -163,6 +207,8 @@ function frameBounds(rgba, w, h) {
   return {
     bounds: { x: left, y: minY, w: w - left - right, h: maxY - minY + 1 },
     frame: { x: 0, y: topBar, w, h: h - topBar - bottomBar },
+    darkTop,
+    darkBottom,
   };
 }
 
@@ -242,8 +288,46 @@ function chooseHud(light, table, candidates) {
   return table === hud ? table : { ...table, hud };
 }
 
+function refineTableViewport(light, table) {
+  const baseHits = cardEdges(light, table);
+  if (baseHits >= 13) return table;
+  const shiftBox = (ox, oy) => {
+    const sx = ox * table.w / 2048;
+    const sy = oy * table.h / 1152;
+    const next = { ...table, x: table.x + sx, y: table.y + sy };
+    if (table.hud) {
+      next.hud = { ...table.hud, x: table.hud.x + sx, y: table.hud.y + sy };
+    }
+    return next;
+  };
+  let bestOx = 0, bestOy = 0, bestHits = baseHits;
+  for (const oy of [-16, -8, 0, 8, 16]) {
+    for (const ox of [-16, -8, 0, 8, 16]) {
+      if (ox === 0 && oy === 0) continue;
+      const hits = cardEdges(light, shiftBox(ox, oy));
+      if (hits > bestHits) { bestHits = hits; bestOx = ox; bestOy = oy; }
+    }
+  }
+  if (bestHits < 9) return table;
+  const cx = bestOx, cy = bestOy;
+  for (const oy of [-4, -2, 0, 2, 4]) {
+    for (const ox of [-4, -2, 0, 2, 4]) {
+      const hits = cardEdges(light, shiftBox(cx + ox, cy + oy));
+      if (hits > bestHits) { bestHits = hits; bestOx = cx + ox; bestOy = cy + oy; }
+    }
+  }
+  const fx = bestOx, fy = bestOy;
+  for (const oy of [-1, 0, 1]) {
+    for (const ox of [-1, 0, 1]) {
+      const hits = cardEdges(light, shiftBox(fx + ox, fy + oy));
+      if (hits > bestHits) { bestHits = hits; bestOx = fx + ox; bestOy = fy + oy; }
+    }
+  }
+  return (bestHits >= 12 && bestHits >= baseHits + 4) ? shiftBox(bestOx, bestOy) : table;
+}
+
 export function detectViewport(rgba, w, h) {
-  const { bounds, frame } = frameBounds(rgba, w, h);
+  const { bounds, frame, darkTop, darkBottom } = frameBounds(rgba, w, h);
   const trimmed = bounds.w < frame.w || bounds.h < frame.h;
   const { x: minX, y: minY, w: cw, h: ch } = bounds;
   const fullW = ch * 16 / 9, fullH = cw * 9 / 16;
@@ -257,7 +341,23 @@ export function detectViewport(rgba, w, h) {
   };
 
   if (!wide && ch <= fullH + 2) {
-    return trimmed ? chooseHud(light, bounds, [edgeHud(frame, bounds)]) : bounds;
+    let baseTable = bounds;
+    if (darkTop > 0 || darkBottom > 0) {
+      const iy0 = Math.max(minY, darkTop);
+      const iy1 = Math.min(minY + ch, h - darkBottom);
+      const ih = iy1 - iy0;
+      if (ih >= h * 0.75) {
+        const iw16 = ih * 16 / 9;
+        const cand = cw > iw16 + 2
+          ? { x: minX + (cw - iw16) / 2, y: iy0, w: iw16, h: ih }
+          : { x: minX, y: iy0, w: cw, h: ih };
+        const baseHits = cardEdges(light, baseTable);
+        const candHits = cardEdges(light, cand);
+        if (candHits >= 9 && candHits >= baseHits + 3) baseTable = cand;
+      }
+    }
+    const refined = refineTableViewport(light, baseTable);
+    return trimmed ? chooseHud(light, refined, [edgeHud(frame, bounds)]) : refined;
   }
   const dx = (cw - fullW) / 2, dy = (ch - fullH) / 2;
   const byHeight = { x: minX + dx, y: minY, w: fullW, h: ch };
@@ -284,7 +384,31 @@ export function detectViewport(rgba, w, h) {
   // Only consider it while the first and last board slots remain visible.
   const anchored = edgeHud(bounds, fit);
   const tables = [bounds];
-  if (!wide && -dx <= fullW * BOARD_QUADS[0][0] / 2048) tables.push(byHeight);
+  if (!wide) {
+    if (-dx <= fullW * BOARD_QUADS[0][0] / 2048) tables.push(byHeight);
+    if (ch <= fullH * 1.15) {
+      tables.push({ x: minX, y: minY + (ch - fullH), w: cw, h: fullH });
+      tables.push({ x: minX, y: minY, w: cw, h: fullH });
+    }
+  }
+  if (darkTop > 0 || darkBottom > 0) {
+    const iy0 = Math.max(minY, darkTop);
+    const iy1 = Math.min(minY + ch, h - darkBottom);
+    const ih = iy1 - iy0;
+    if (ih >= h * 0.75) {
+      const iw16 = ih * 16 / 9;
+      if (cw > iw16 + 2) {
+        tables.push({ x: minX + (cw - iw16) / 2, y: iy0, w: iw16, h: ih });
+      } else {
+        const ifh = cw * 9 / 16;
+        tables.push({ x: minX, y: iy0 + (ih - ifh) / 2, w: cw, h: ifh });
+      }
+      if (!wide && ch <= fullH * 1.15) {
+        tables.push({ x: minX, y: iy0, w: cw, h: fullH });
+        tables.push({ x: minX, y: iy1 - fullH, w: cw, h: fullH });
+      }
+    }
+  }
   let table = wide ? anchored : fit;
   const baseHits = cardEdges(light, table);
   let bestHits = baseHits;
@@ -295,6 +419,7 @@ export function detectViewport(rgba, w, h) {
       bestHits = hits;
     }
   }
+  table = refineTableViewport(light, table);
 
   // Wide windows normally pin the controls to the sides. On taller captures
   // they can move apart vertically. Keep the default unless the frames agree.
@@ -532,7 +657,7 @@ export function cropTextPatch64x24(rgba, w, h, vp, x2048, y1192, w2048, h1192) {
 
 export function extractScoreDigitSegments({ luma, width: W, height: H }, relThresh = 0.60, minAbsThresh = 0.50) {
   if (H < 10 || W < 20) return { digitSegments: [], hasFen: false, allCandidates: [] };
-  const yTop = Math.floor(H * 0.22);
+  const yTop = Math.floor(H * 0.20);
   const yBot = Math.floor(H * 0.70);
   let mx = 0;
   for (let y = yTop; y < yBot; y++) {
@@ -562,16 +687,17 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
       s0 = cx;
       inSeg = true;
     } else if (!colHas[cx] && inSeg) {
-      if (cx - s0 >= 2) segs.push([s0, cx]);
+      if (cx - s0 >= 1) segs.push([s0, cx]);
       inSeg = false;
     }
   }
-  if (inSeg && W - s0 >= 2) segs.push([s0, W]);
+  if (inSeg && W - s0 >= 1) segs.push([s0, W]);
 
   const candidates = [];
   const xMinCut = Math.floor(W * 0.18);
   const xMaxCut = Math.floor(W * 0.82);
   const minBH = Math.max(6, Math.floor(H * 0.22));
+  const minThinBH = Math.max(8, Math.floor(H * 0.28));
 
   for (const [a, b] of segs) {
     if (b < xMinCut || a > xMaxCut) continue;
@@ -592,11 +718,17 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
     const yb = Math.min(yBot, lastY + 2);
     const bh = yb - ya;
     if (bh < minBH) continue;
+    if (b - a === 1 && bh < minThinBH) continue;
     const xa = Math.max(0, a - 1);
     const xb = Math.min(W, b + 1);
     candidates.push({
       wFrac: (b - a) / W,
       x1Frac: b / W,
+      clipped: firstY <= yTop || a <= 0 || b >= W,
+      a,
+      b,
+      ya,
+      yb,
       patch: resizeDigitBox(luma, W, xa, xb, ya, yb),
     });
   }
@@ -611,47 +743,106 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
   return { digitSegments, hasFen: candidates.some((s) => s.wFrac >= 0.115), allCandidates: candidates };
 }
 
+export function portraitViewport(portrait, lower) {
+  const sx = portrait.rx / 70;
+  const sy = portrait.ry / 70;
+  return {
+    x: portrait.x - 178 * sx,
+    y: portrait.y - (lower ? 913 : 256) * sy,
+    w: 2048 * sx,
+    h: 1152 * sy,
+  };
+}
+
 export function locateScorePortrait(rgba, w, h, table, lower) {
   const hud = sideViewport(table, "left", lower);
   // Portraits can be smaller than the fitted table and shift independently.
   const unit = hud.h / 1152;
   const [x0, y0] = gamePoint(hud, 178, lower ? 953 : 296);
+  const [xTable] = gamePoint(table, 178, lower ? 953 : 296);
   if (unit < 0.2 || !Number.isFinite(x0 + y0)) return null;
-  const luminance = (x,y) => {
+  const luminance = (x, y) => {
     x = Math.round(x); y = Math.round(y);
     if (x < 0 || y < 0 || x >= w || y >= h) return 0;
-    const i = (y*w+x)*4;
-    return (rgba[i] + rgba[i+1] + rgba[i+2]) / 3;
+    const i = (y * w + x) * 4;
+    return (rgba[i] + rgba[i + 1] + rgba[i + 2]) / 3;
   };
-  const ticks = [-.72, -.48, -.24, 0, .24, .48, .72];
-  const edge = (x,y,nx,ny,rx,ry) => {
-    let n=0;
-    const thickness = Math.max(1, unit * 3);
-    for (const t of ticks) {
-      const px=x+nx*rx+ny*rx*t, py=y+ny*ry+nx*ry*t;
-      const tx = nx * thickness, ty = ny * thickness;
-      const hi = Math.max(luminance(px - tx, py - ty), luminance(px, py), luminance(px + tx, py + ty));
-      const outside=luminance(px+nx*thickness*3,py+ny*thickness*3);
-      const inside=luminance(px-nx*thickness*3,py-ny*thickness*3);
-      if(hi>152 && hi-Math.min(inside,outside)>46) n++;
+  const edgeTick = (x, y, nx, ny, rx, ry, t, thickness) => {
+    const px = x + nx * rx + ny * rx * t;
+    const py = y + ny * ry + nx * ry * t;
+    const tx = nx * thickness, ty = ny * thickness;
+    const centerLum = luminance(px, py);
+    const hi = Math.max(luminance(px - tx, py - ty), centerLum, luminance(px + tx, py + ty));
+    if (hi <= 95) return 0;
+    const outside = luminance(px + nx * thickness * 3, py + ny * thickness * 3);
+    const inside = luminance(px - nx * thickness * 3, py - ny * thickness * 3);
+    const base = Math.min(inside, outside);
+    const contrast = hi - base;
+    if (contrast > Math.max(30, hi * 0.25) && base < hi * 0.80) {
+      return 1 + Math.max(0, centerLum - base) / 255 * 0.08;
     }
-    return n;
+    return 0;
   };
-  let best=null;
-  const search=(x,y,rx,ry)=>{
-    const edges=[edge(x,y,0,-1,rx,ry),edge(x,y,0,1,rx,ry),
-      edge(x,y,-1,0,rx,ry),edge(x,y,1,0,rx,ry)];
-    if(edges[0]<4 || edges[1]<3 || Math.max(edges[2],edges[3])<4) return;
-    const rank=edges.reduce((a,b)=>a+b,0) - (Math.abs(x-x0)+Math.abs(y-y0)) / (unit*80);
-    if (!best || rank>best.rank) best={x,y,rx,ry,rank,edges};
+  const quickTicks = [-0.48, 0, 0.48];
+  const ticks = [-0.72, -0.48, -0.24, 0, 0.24, 0.48, 0.72];
+  const edge = (x, y, nx, ny, rx, ry, thickness) => {
+    let hits = 0, score = 0;
+    for (const t of ticks) {
+      const val = edgeTick(x, y, nx, ny, rx, ry, t, thickness);
+      if (val > 0) {
+        hits++;
+        score += val - 1;
+      }
+    }
+    return { hits, score };
   };
-  const step=Math.max(2,Math.round(unit*5));
-  for(let dx=-unit*82;dx<=unit*82;dx+=step)
-    for(let dy=-unit*130;dy<=unit*130;dy+=step)
-      for(let s=48;s<=82;s+=5) search(x0+dx,y0+dy,s*unit*hud.w/hud.h*9/16,s*unit);
-  if(!best) return null;
-  const coarse=best;
-  for(let dx=-step;dx<=step;dx++)for(let dy=-step;dy<=step;dy++)
-    for(let ds=-2;ds<=2;ds++) search(coarse.x+dx,coarse.y+dy,coarse.rx+ds,coarse.ry+ds);
+  let best = null;
+  const aspect = (hud.w / hud.h) * (9 / 16);
+  const search = (x, y, rx, ry) => {
+    const thickness = Math.max(1, unit * 3);
+    let qTop = 0, qBot = 0;
+    for (const t of quickTicks) {
+      if (edgeTick(x, y, 0, -1, rx, ry, t, thickness) > 0) qTop++;
+      if (edgeTick(x, y, 0, 1, rx, ry, t, thickness) > 0) qBot++;
+    }
+    if (qTop < 2 || qBot < 2) return;
+    const eTop = edge(x, y, 0, -1, rx, ry, thickness);
+    if (eTop.hits < 4) return;
+    const eBot = edge(x, y, 0, 1, rx, ry, thickness);
+    if (eBot.hits < 3) return;
+    const eLeft = edge(x, y, -1, 0, rx, ry, thickness);
+    const eRight = edge(x, y, 1, 0, rx, ry, thickness);
+    if (Math.max(eLeft.hits, eRight.hits) < 4 || Math.min(eLeft.hits, eRight.hits) < 2) return;
+    const totalHits = eTop.hits + eBot.hits + eLeft.hits + eRight.hits;
+    const centerBonus = eTop.score + eBot.score + eLeft.score + eRight.score;
+    const rank = totalHits + centerBonus - (Math.abs(x - x0) + Math.abs(y - y0)) / (unit * 120);
+    if (!best || rank > best.rank) {
+      best = { x, y, rx, ry, rank, edges: [eTop.hits, eBot.hits, eLeft.hits, eRight.hits] };
+    }
+  };
+  const xMin = Math.max(40 * unit, Math.min(x0, xTable) - unit * 82);
+  const xMax = Math.min(w * 0.45, Math.max(x0, xTable) + unit * 82);
+  const yMin = Math.max(40 * unit, y0 - unit * 130);
+  const yMax = Math.min(h - 40 * unit, y0 + unit * 130);
+  const step = Math.max(2, Math.round(unit * 5));
+  for (let x = xMin; x <= xMax; x += step) {
+    for (let y = yMin; y <= yMax; y += step) {
+      for (let s = 46; s <= 82; s += 5) search(x, y, s * unit * aspect, s * unit);
+    }
+  }
+  if (!best) return null;
+  const med = best;
+  const medStep = Math.max(2, Math.round(step / 3));
+  for (let dx = -step; dx <= step; dx += medStep) {
+    for (let dy = -step; dy <= step; dy += medStep) {
+      for (const ds of [-4, -2, 0, 2, 4]) search(med.x + dx, med.y + dy, med.rx + ds * aspect, med.ry + ds);
+    }
+  }
+  const coarse = best;
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let ds = -2; ds <= 2; ds++) search(coarse.x + dx, coarse.y + dy, coarse.rx + ds, coarse.ry + ds);
+    }
+  }
   return best;
 }

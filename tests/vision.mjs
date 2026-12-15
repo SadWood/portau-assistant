@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadFloat16Model } from "../extension/src/cnn.js";
 import { createRecognizer, drawSourceRGBA } from "../extension/src/vision.js";
-import { detectViewport, sideViewport } from "../extension/src/geometry.js";
+import { detectViewport, sideViewport, locateScorePortrait, cropScoreGray, extractScoreDigitSegments, ourHandQuads, extractQuadBilinear, PATCH_FLOATS } from "../extension/src/geometry.js";
 import { MatchStateMachine, slotsToRecheck } from "../extension/src/state_machine.js";
-import { recognizeCards, recognizeMeta, recognizeSettlement, fuseDetailedReadings, decodeScoreRegion } from "../extension/src/recognizer.js";
+import { recognizeCards, recognizeMeta, recognizeSettlement, fuseDetailedReadings, decodeScoreRegion, readScoreAtPortrait } from "../extension/src/recognizer.js";
 
 function model(name) {
   const base = new URL("../extension/assets/", import.meta.url);
@@ -300,3 +300,185 @@ for (const [dxTop, dyTop, dxBottom, dyBottom] of [[26, -46, -25, 48], [44, -44, 
   }
 }
 console.log("[PASS] independent portrait shifts, covered scores, unchanged table and hands");
+
+// Dark/colored title bars, standalone taskbars, and combined window chrome.
+{
+  const bar = (w, h, rgb) => {
+    const b = Buffer.alloc(w * h * 4, rgb);
+    for (let i = 3; i < b.length; i += 4) b[i] = 255;
+    return b;
+  };
+  for (const [w, h, topH, botH, rgbTop, rgbBot] of [
+    [1280, 720, 32, 0, 32, 0],
+    [1280, 720, 32, 0, 48, 0],
+    [1920, 1080, 32, 0, 32, 0],
+    [1920, 1080, 48, 0, 32, 0],
+    [1920, 1080, 32, 0, 100, 0],
+    [1920, 1080, 0, 48, 0, 32],
+    [1920, 1080, 0, 48, 0, 235],
+    [1920, 1080, 32, 48, 32, 28],
+  ]) {
+    const g = scale(demos[1], w, h);
+    const parts = [];
+    if (topH) parts.push(bar(w, topH, rgbTop));
+    parts.push(g.rgba);
+    if (botH) parts.push(bar(w, botH, rgbBot));
+    checkGame({ rgba: Buffer.concat(parts), w, h: h + topH + botH }, demos[1],
+      `chrome ${w}x${h} top=${topH}(${rgbTop}) bot=${botH}(${rgbBot})`);
+  }
+}
+
+// Small uncompensated table shift snapped by refineTableViewport.
+for (const [dx, dy] of [[0, 14], [14, 0], [0, -12]]) {
+  const g = scale(demos[1], 1920, 1080);
+  const shifted = Buffer.alloc(g.w * g.h * 4, 24);
+  for (let y = 0; y < g.h; y++) {
+    const sy = y - dy;
+    if (sy < 0 || sy >= g.h) continue;
+    for (let x = 0; x < g.w; x++) {
+      const sx = x - dx;
+      if (sx < 0 || sx >= g.w) continue;
+      const dst = (y * g.w + x) * 4, src = (sy * g.w + sx) * 4;
+      shifted[dst] = g.rgba[src]; shifted[dst + 1] = g.rgba[src + 1]; shifted[dst + 2] = g.rgba[src + 2]; shifted[dst + 3] = 255;
+    }
+  }
+  checkGame({ rgba: shifted, w: g.w, h: g.h, reset: true }, demos[1], `uncompensated shift (${dx},${dy})`);
+}
+
+// Portrait score reading on full-panel bottom (2 分) and top (4 分), plus dimmed captures.
+{
+  const g0 = scale(demos[0], 1920, 1080);
+  const vp0 = detectViewport(g0.rgba, g0.w, g0.h);
+  assert.equal(readScoreAtPortrait(g0.rgba, g0.w, g0.h, vp0, 168, digits)?.score, 4);
+  assert.equal(readScoreAtPortrait(g0.rgba, g0.w, g0.h, vp0, 822, digits)?.score, 2);
+
+  const dimmed = Buffer.alloc(g0.rgba.length);
+  for (let i = 0; i < dimmed.length; i += 4) {
+    dimmed[i] = Math.round(g0.rgba[i] * 0.75);
+    dimmed[i + 1] = Math.round(g0.rgba[i + 1] * 0.75);
+    dimmed[i + 2] = Math.round(g0.rgba[i + 2] * 0.75);
+    dimmed[i + 3] = 255;
+  }
+  assert.ok(locateScorePortrait(dimmed, g0.w, g0.h, vp0, false), "dimmed top portrait");
+  assert.ok(locateScorePortrait(dimmed, g0.w, g0.h, vp0, true), "dimmed bottom portrait");
+  checkGame({ rgba: dimmed, w: g0.w, h: g0.h, reset: true }, demos[0], "dimmed 0.75x 1080p");
+}
+
+// Ultrawide inset & scaled HUD (21:9 and 32:9, including 3840x1080 drawSourceRGBA sizing).
+globalThis.OffscreenCanvas = class {
+  getContext(type) {
+    assert.equal(type, "2d");
+    return {
+      canvas: this,
+      drawImage(source, x, y, w, h) {
+        assert.deepEqual([x, y, w, h], [0, 0, this.canvas.width, this.canvas.height]);
+        this.data = scale(source, w, h).rgba;
+      },
+      getImageData() { return { data: this.data }; },
+    };
+  }
+};
+try {
+  const composeInsetHud = (src, w, h, hudOffsetX, hudScale) => {
+    const out = { w, h, rgba: Buffer.alloc(w * h * 4, 24) };
+    const tableW = Math.round(h * 16 / 9);
+    const table = scale(src, tableW, h);
+    const dx = Math.round((w - tableW) / 2);
+    for (let y = 0; y < h; y++) table.rgba.copy(out.rgba, (y * w + dx) * 4, y * tableW * 4, (y + 1) * tableW * 4);
+    const hudSrcW = Math.round(260 * tableW / 1600);
+    for (const [y0r, y1r] of [[85, 320], [580, 845]]) {
+      const y0 = Math.round(y0r * h / 900), y1 = Math.round(y1r * h / 900);
+      for (let y = y0; y < y1; y++) out.rgba.fill(24, (y * w + dx) * 4, (y * w + dx + hudSrcW) * 4);
+      const patchH = y1 - y0;
+      const patch = Buffer.alloc(hudSrcW * patchH * 4);
+      for (let y = 0; y < patchH; y++) table.rgba.copy(patch, y * hudSrcW * 4, (y0 + y) * tableW * 4, ((y0 + y) * tableW + hudSrcW) * 4);
+      const sw = Math.round(hudSrcW * hudScale), sh = Math.round(patchH * hudScale);
+      const scaled = scale({ rgba: patch, w: hudSrcW, h: patchH }, sw, sh);
+      const dstY = y0r < 450 ? Math.round(y0 * hudScale) : Math.round(h - (h - y0) * hudScale);
+      for (let y = 0; y < sh; y++) {
+        const ty = dstY + y;
+        if (ty >= 0 && ty < h) scaled.rgba.copy(out.rgba, (ty * w + hudOffsetX) * 4, y * sw * 4, (y + 1) * sw * 4);
+      }
+    }
+    return out;
+  };
+  for (const [w, h, hudX, hudScale, sw, sh] of [
+    [3440, 1440, 200, 0.85, 2752, 1152],
+    [5120, 1440, 600, 0.85, 3840, 1080],
+  ]) {
+    const full = composeInsetHud(demos[0], w, h, hudX, hudScale);
+    const sampled = drawSourceRGBA({ ...full, displayWidth: w, displayHeight: h });
+    assert.deepEqual([sampled.w, sampled.h], [sw, sh]);
+    checkGame({ ...sampled, reset: true }, demos[0], `ultrawide inset HUD ${w}x${h}`);
+  }
+} finally {
+  delete globalThis.OffscreenCanvas;
+}
+
+// Touching two-digit score cluster & narrow 1-px stroke digit at 720p.
+{
+  const g720 = scale(demos[0], 1280, 720);
+  const touched = Buffer.from(g720.rgba);
+  // Copy the real "4" glyph (x=96..104) immediately left of itself so both "4"s touch into one cluster.
+  for (let y = 85; y < 112; y++) {
+    for (let x = 96; x <= 104; x++) {
+      const src = (y * 1280 + x) * 4;
+      const dst = (y * 1280 + (x - 8)) * 4;
+      if (g720.rgba[src] > 100) {
+        touched[dst] = g720.rgba[src];
+        touched[dst + 1] = g720.rgba[src + 1];
+        touched[dst + 2] = g720.rgba[src + 2];
+      }
+    }
+  }
+  const res44 = decodeScoreRegion(touched, 1280, 720, { x: 0, y: 0, w: 1280, h: 720 }, 168, digits, false);
+  assert.equal(res44.score, 44, "touching two-digit score should split and decode");
+
+  // Single 1-px wide vertical stroke ("1") in extractScoreDigitSegments
+  const W = 97, H = 35;
+  const luma = new Float32Array(W * H);
+  for (let y = 10; y < 22; y++) luma[y * W + 35] = 0.95;
+  const seg1 = extractScoreDigitSegments({ luma, width: W, height: H }, 0.60, 0.50);
+  assert.equal(seg1.digitSegments.length, 1, "1-px tall digit stroke should be retained");
+}
+
+// Hover-lifted our hand card (~18 ref-px up) and dim+shifted hand card rescue.
+{
+  const g = scale(demos[0], 1920, 1080);
+  const vp = detectViewport(g.rgba, g.w, g.h);
+  const q0 = ourHandQuads(0)[0]; // "10"
+  const x0 = Math.round(q0[0] * g.w / 2048) - 8;
+  const x1 = Math.round(q0[2] * g.w / 2048) + 8;
+  const y0 = Math.round((q0[1] - 40) * g.h / 1152);
+  const y1 = Math.round((q0[5] - 40) * g.h / 1152);
+  const lift = Math.round(18 * g.h / 1152);
+  const hovered = Buffer.from(g.rgba);
+  for (let y = y0; y < y1; y++) hovered.fill(24, (y * g.w + x0) * 4, (y * g.w + x1) * 4);
+  for (let y = y0; y < y1; y++) {
+    g.rgba.copy(hovered, ((y - lift) * g.w + x0) * 4, (y * g.w + x0) * 4, (y * g.w + x1) * 4);
+  }
+  checkGame({ rgba: hovered, w: g.w, h: g.h, reset: true }, demos[0], "hover-lifted hand card");
+
+  const dimHover = Buffer.alloc(hovered.length);
+  for (let i = 0; i < dimHover.length; i += 4) {
+    dimHover[i] = Math.round(hovered[i] * 0.55);
+    dimHover[i + 1] = Math.round(hovered[i + 1] * 0.55);
+    dimHover[i + 2] = Math.round(hovered[i + 2] * 0.55);
+    dimHover[i + 3] = 255;
+  }
+  const detDimHover = recognizeCards(dimHover, g.w, g.h, cards);
+  assert.deepEqual(detDimHover.reading, demos[0].reading, "dimmed + hover-lifted hand card");
+}
+
+// Blank/lobby frame skips portrait search quickly.
+{
+  const blank = Buffer.alloc(2048 * 1152 * 4, 40);
+  const emptyReading = { board: Array(13).fill("?"), ours: Array(4).fill("?"), theirs: Array(4).fill("?") };
+  const t0 = performance.now();
+  const metaBlank = recognizeMeta(blank, 2048, 1152, emptyReading, digits, { x: 0, y: 0, w: 2048, h: 1152 }, ui);
+  const dt = performance.now() - t0;
+  assert.equal(metaBlank.inGame, false);
+  assert.equal(metaBlank.ourScore, null);
+  assert.ok(dt < 30, `blank recognizeMeta should stay fast without portrait search (got ${dt.toFixed(1)} ms)`);
+}
+console.log("[PASS] chrome bars, table refinement, portrait/dimmed/touching scores, ultrawide inset HUD, hover/dim hands");
