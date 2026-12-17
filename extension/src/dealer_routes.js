@@ -24,6 +24,7 @@ export class DealerRouteTracker {
     if (!rec) return null;
     const a = this.#lab.candidates[0]?.routeScores;
     const scores = a && this.#lab.candidates.every(c => c.routeScores?.join() === a.join()) ? a.slice() : null;
-    return { action: rec.action, scores, confirmed: rec.observed };
+    const outcome = rec.fallbackScores ? (rec.fallbackScores[0] === rec.fallbackScores[1] ? "tie" : "loss") : "win";
+    return { action: rec.action, scores, confirmed: rec.observed, outcome };
   }
 }

@@ -1052,6 +1052,8 @@ function renderVisualBoard(args) {
     themeOverride = null,
     yieldToPlayer = false,
     dealerFallback = false,
+    bookAdvice = false,
+    bookOutcome = null,
   } = args;
   if (!bannerTitle) {
     bannerBadge = bannerBadge ?? msg("hero.waiting");
@@ -1100,7 +1102,8 @@ function renderVisualBoard(args) {
       srcIdx = act.index;
     } else if (act.kind === "play") {
       const rankStr = act.card === 13 ? "Joker" : RANKS[act.card];
-      srcIdx = ourArr.findIndex((c, i) => !lockedSlots.has(i) && c === rankStr);
+      srcIdx = Number.isInteger(act.index) && ourArr[act.index] === rankStr ? act.index
+        : ourArr.findIndex((c, i) => !lockedSlots.has(i) && c === rankStr);
       if (srcIdx < 0) srcIdx = ourArr.indexOf(rankStr);
       dstSlot = act.slot;
     } else if (act.kind === "reclaim") {
@@ -1111,7 +1114,13 @@ function renderVisualBoard(args) {
     }
   }
 
-  if (topOption) {
+  if (bookAdvice && topOption) {
+    const act = topOption.action;
+    badgeEl.textContent = tr("hero.book.badge");
+    actionEl.textContent = actionText(act, lang);
+    subEl.textContent = bookOutcome ? tr(`hero.book.${bookOutcome}`) : tr("hero.book.move");
+    for (const el of [reasonEl, tieEl, immEl, winBox, altsEl]) el.classList.add("hidden");
+  } else if (topOption) {
     const act = topOption.action;
     badgeEl.textContent = dealerFallback ? tr("strategy.generalFallback") : yieldToPlayer ? tr("hero.yieldBadge") : tr(act.kind === "play" && isLockedWin ? "hero.badge.lockedWin" : `hero.badge.${act.kind}`);
     const reasonLabel = reasonKey ? reasonText(reasonKey, lang) : "";
@@ -1445,7 +1454,22 @@ async function evaluateAndRender({
       renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, lockedSlots: locked, bannerTitle: title });
       return;
     }
-    if (dealerRoutes?.current() || dealerRoutes?.loading()) {
+    const book = dealerRoutes?.current();
+    if (book) {
+      cancelSearch();
+      const { action, scores } = book;
+      const topOption = { action };
+      const bookOutcome = scores ? (scores[0] > scores[1] ? "win" : scores[0] === scores[1] ? "tie" : "loss")
+        : book.outcome ?? null;
+      latchedAdvice = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked, topOption };
+      setStatus(lang => `${tr("hero.book.badge", {}, lang)} · ${actionText(action, lang)}`);
+      renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours", lockedSlots: locked,
+        topOption, bookAdvice: true, bookOutcome });
+      const prompt = voiceText(action, reading.ours, locked, getLang());
+      if (!isPaused) maybeSpeakPrompt(prompt, `book|${reading.board.join()}|${reading.ours.join()}|${reading.theirs.join()}|${ours}:${theirs}|${[...locked].sort().join()}|${prompt}`);
+      return;
+    }
+    if (dealerRoutes?.loading()) {
       cancelSearch();
       latchedAdvice = null;
       const title = msg("strategy.bookMode");

@@ -51,7 +51,7 @@ for(let s=0;s<13;s++){
 assert.deepEqual([win,tie,loss,scenarios],[151850,1,1,151852]);
 assert.deepEqual(samples.map(e=>[e.ours,e.theirs]).sort(),[[13,11],[19,19],[20,21]]);
 if (legacy) assert.equal(comparedActions,2308016);
-for(const {p,seed,tail,sol,reshuffled} of samples){
+for(const {p,seed,tail,sol,reshuffled,ours,theirs} of samples){
  const lab=new DealerRouteTracker(); assert.ok(await lab.start(p,load));
  let recommended=0;
  const route=[];
@@ -61,7 +61,8 @@ for(const {p,seed,tail,sol,reshuffled} of samples){
   const rec=lab.recommendation();
   if(rec && (!reshuffled || next.round)){
    recommended++;
-   assert.deepEqual(Object.keys(rec).sort(),["action","confirmed","scores"],"no RNG state in the UI API");
+   assert.deepEqual(Object.keys(rec).sort(),["action","confirmed","outcome","scores"],"no RNG state in the UI API");
+   assert.equal(rec.outcome,ours > theirs ? "win" : ours === theirs ? "tie" : "loss");
   }
  });
  assert.ok(recommended);

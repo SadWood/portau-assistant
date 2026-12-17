@@ -38,6 +38,11 @@ const ZH = {
   "strategy.player": "玩家 · 通用策略",
   "strategy.generalFallback": "通用建议（未使用庄家牌谱）",
   "strategy.bookMode": "庄家牌谱模式，请查看牌谱建议。",
+  "hero.book.badge": "庄家牌谱",
+  "hero.book.move": "牌谱走法",
+  "hero.book.win": "牌谱结局：胜",
+  "hero.book.tie": "牌谱结局：平",
+  "hero.book.loss": "牌谱结局：负",
   "sw.voiceTitle": "用本机语音播报新建议。没有当前语言的本机语音时保持静音。",
   "sw.autorecord": "自动记局",
   "sw.diagnostics": "识别诊断",
@@ -351,6 +356,11 @@ const EN = {
   "strategy.player": "Player · General strategy",
   "strategy.generalFallback": "General advice (no dealer book)",
   "strategy.bookMode": "Dealer book mode. Look for the book’s advice.",
+  "hero.book.badge": "Dealer book",
+  "hero.book.move": "Book move",
+  "hero.book.win": "Book outcome: win",
+  "hero.book.tie": "Book outcome: draw",
+  "hero.book.loss": "Book outcome: loss",
   "sw.voiceTitle": "Read new tips aloud using an on-device voice. Silent if your language has no on-device voice.",
   "sw.autorecord": "Auto-record",
   "sw.diagnostics": "Diagnostics",
@@ -774,7 +784,8 @@ export function voiceText(action, oursHand, lockedSlots = new Set(), lang = CONT
   switch (action.kind) {
     case "play": {
       const symbol = action.card === JOKER_RANK ? "Joker" : RANKS[action.card];
-      const k = findK(symbol);
+      const k = Number.isInteger(action.index) && oursHand[action.index] === symbol
+        ? action.index + 1 : findK(symbol);
       const params = { k, card: spokenRank(symbol, lang), slot: spokenRank(RANKS[action.slot], lang) };
       return t(k !== null ? "voice.playK" : "voice.play", params, lang);
     }
