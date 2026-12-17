@@ -54,7 +54,9 @@ if (legacy) assert.equal(comparedActions,2308016);
 for(const {p,seed,tail,sol,reshuffled} of samples){
  const lab=new DealerRouteTracker(); assert.ok(await lab.start(p,load));
  let recommended=0;
+ const route=[];
  replayBookSolution(p,cv(tail),sol,seed,(_,next)=>{
+  route.push(next.p);
   lab.observe(next.p);
   const rec=lab.recommendation();
   if(rec && (!reshuffled || next.round)){
@@ -64,8 +66,22 @@ for(const {p,seed,tail,sol,reshuffled} of samples){
  });
  assert.ok(recommended);
  const incorrect=p.clone();incorrect.scores[0]=42;
+ const bridge=new DealerRouteTracker();
+ await bridge.start(p,load);
+ bridge.observe(incorrect);
+ bridge.observe(route[1]);
+ assert.equal(bridge.status,"tracking","two exact legal actions recover a short OCR gap from the certified anchor");
  const probe=new DealerRouteTracker();await probe.start(p,load);probe.observe(incorrect);
- assert.ok(["held","conflict"].includes(probe.status));assert.equal(probe.recommendation(),null);
+ assert.equal(probe.status,"held");assert.equal(probe.recommendation(),null);
+ probe.observe(incorrect);
+ assert.equal(probe.status,"held","a repeated bad OCR reading cannot progress recovery");
+ probe.observe(p);
+ assert.equal(probe.status,"tracking","the certified opening recovers without a new book lookup");
+ probe.observe(incorrect);
+ for (let i=41;i>=39;i--) { const wrong=p.clone(); wrong.scores[0]=i; probe.observe(wrong); }
+ assert.equal(probe.status,"conflict");
+ probe.observe(p);
+ assert.equal(probe.recommendation(),null,"a persistent divergent route does not quietly restart");
 }
 const nodes=Object.fromEntries(["panel","start","stop","title","hint","status"].map(x=>["dealer-route-"+x,{addEventListener(_,cb){this.handler=cb}}]));
 const sample=samples[0], panel=setupDealerRoutePanel({getNode:k=>nodes[k],getLang:()=>"zh-CN",getFrame:()=>sample.p,load});
@@ -94,6 +110,7 @@ fakePanel.setEnabled(false);
 await fakePanel.observe(read,meta,auto);
 assert.equal(status(),waiting);
 fakePanel.setEnabled(true);
+fakePanel.reset();
 const pending = fakePanel.observe(read,meta,auto);
 assert.equal(status(),"正在读入本地牌谱…");
 node("stop").handler();
@@ -111,11 +128,24 @@ assert.doesNotMatch(status(),/种子|seed/i);
 const afterStart = status();
 await fakePanel.observe(read,meta,auto);
 assert.equal(status(),afterStart,"identical accepted frames keep the active route");
+fakePanel.hold();
+assert.equal(fakePanel.current(),null,"pending OCR immediately hides a previously aligned route");
+await fakePanel.observe(read,{...meta,turn:"unknown"},auto);
+assert.equal(fakePanel.current(),null,"unknown turn cannot restore guidance");
+await fakePanel.observe(read,meta,auto);
+assert.equal(status(),afterStart,"confirmed original opening restores guidance");
+
 let misses=0;
 const notFound = setupDealerRoutePanel({getNode:k=>nodes[k],getLang:()=>"zh-CN",
   getFrame:()=>sample.p,load:async()=>{misses++;return {};}});
+await notFound.observe(read,{...meta,ourScore:1},auto);
+await node("start").handler();
+assert.equal(misses,0,"a track first joined midgame cannot start from a later opening-looking frame");
+notFound.reset();
 await notFound.observe(read,meta,auto);
 assert.equal(status(),"未匹配到该开局。");
+assert.equal(notFound.current(),null);
+assert.equal(notFound.loading(),false);
 await notFound.observe(read,meta,auto);
 assert.equal(misses,1,"unmatched opening does not re-read the book on every frame");
 console.log({win,tie,loss,scenarios,comparedActions,seedShown:false});

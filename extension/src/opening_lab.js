@@ -268,7 +268,7 @@ export class OpeningLab {
   }
 
   // Follow known stock and deterministic Warframe reshuffles; on mismatch or gap,
-  // fall back to boundary logging or require a second changed frame before committing.
+  // keep the certified anchor until a bounded legal progression can be verified.
   findMatches(sources, p, maxDepth, { budget = 6000 } = {}) {
     const unique = new Map();
     const visited = new Set();
@@ -379,38 +379,22 @@ export class OpeningLab {
         // OCR corrected itself without a game action.
         this.status = "tracking"; this.recovery = null; this.observationRevision++; return null;
       }
-      const bridged = this.findMatches(this.recovery.probe, p, 2);
-      const fromAnchor = this.findMatches(this.candidates, p, 2);
-      const matches = [...new Map([...(bridged ?? []), ...(fromAnchor ?? [])].map(c =>
-        [JSON.stringify([c.id, exactRouteKey(c.g), c.mark, c.reshuffleMark]), c])).values()];
-      if (bridged && fromAnchor && matches.length > 0 && matches.length <= 64) {
-        return this.accept(p, matches, true);
-      }
+      const matches = this.findMatches(this.candidates, p, 3);
+      if (matches?.length && matches.every(c => !c.mark)) return this.accept(p, matches, true);
       this.recovery.last = p;
-      this.recovery.probe = (this.findMatches(this.candidates, p, 4) ?? []).filter(c => !c.mark);
       if (--this.recovery.left <= 0) { this.status = "conflict"; this.recovery = null; }
       return null;
     }
     if (this.status !== "tracking" || sameView(p, this.observation)) return null;
     // Keep legal direct and one hidden action paths, even if a direct match exists.
     const matches = this.findMatches(this.candidates, p, 2);
-    if (matches?.length) return this.accept(p, matches);
+    if (matches?.length && matches.every(c => !c.mark)) return this.accept(p, matches);
 
-    const oldStockEstimates = [...new Set(this.candidates.map(c => (c.g.deck ?? c.deck).length - c.g.i))].sort((a, b) => a - b);
+    // Keep the certified anchor. Neither an OCR mismatch nor a guessed draw
+    // can become a starting point for a later recovery.
     this.observationRevision++;
-    if (oldStockEstimates.some(n => n <= 4)) {
-      // Unmatched transition near boundary: do not recover by assuming unseen ranks.
-      this.status = "conflict";
-      this.lastBoundary = {
-        timestamp: new Date().toISOString(), source: "visible-frames", status: "needs-review",
-        reason: "lost-tracking-near-boundary", oldStockEstimates, before: view(this.observation), after: view(p),
-        opening: this.opening,
-      };
-      return this.lastBoundary;
-    }
-    if (!this.confirmed) { this.status = "conflict"; return null; }
     this.status = "recovering";
-    this.recovery = { last: p, left: 3, probe: (this.findMatches(this.candidates, p, 4) ?? []).filter(c => !c.mark) };
+    this.recovery = { last: p, left: 3 };
     return null;
   }
 

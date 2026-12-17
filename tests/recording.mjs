@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { routeFrame } from "../extension/src/dealer_routes.js";
 import { MatchRecorder } from "../extension/src/recorder.js";
 
 const app = readFileSync(new URL("../extension/app.js", import.meta.url), "utf8");
@@ -27,7 +28,7 @@ function fixture(n = 4) {
   });
   for (let i = 0; i < n; i++) add(i);
   const context = vm.createContext({
-    recorder, MatchRecorder, dealerRoutes: { observe() {}, reset() {} }, getLang: () => "en", loadSavedMatches: async () => list.slice(),
+    recorder, MatchRecorder, routeFrame, certifiedDealerFrame: false, holdDealerFrame() {}, dealerRoutes: { observe() {}, reset() {} }, getLang: () => "en", loadSavedMatches: async () => list.slice(),
     storeSavedMatches: async a => list.splice(0, list.length, ...a),
     syncReportToBoundDir: async b => disk.set(b.stem, b.report), renderRecordsList() {},
     stateMachine: { lastCommitted: { reading: { board } }, resetMatch() { this.lastCommitted = null; } },

@@ -859,6 +859,7 @@ function testJackCorners() {
 
 function main() {
   execFileSync(process.execPath, [path.join(__dirname, "async_search.mjs")], { stdio: "inherit" });
+  execFileSync(process.execPath, [path.join(__dirname, "dealer_fallback.mjs")], { stdio: "inherit" });
   execFileSync(process.execPath, [path.join(__dirname, "live.mjs")], { stdio: "inherit" });
   const models = loadAssets();
   testModelsAndNegatives(models);

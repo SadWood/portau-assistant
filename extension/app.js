@@ -56,6 +56,21 @@ const search = createSearch();
 let pendingAdvice = null;
 let strategyMode = "houseBook";
 let dealerRoutes;
+let certifiedDealerFrame = false;
+
+function holdDealerFrame() {
+  certifiedDealerFrame = false;
+  dealerRoutes?.hold();
+}
+
+function refreshDealerAdvice() {
+  const reading = acceptedRead, meta = acceptedMeta;
+  if (strategyMode !== "houseBook" || !certifiedDealerFrame || automaticInvalid ||
+      isPaused || editingScoreSide !== null || activePickerTarget !== null ||
+      meta?.turn !== "ours" || !routeFrame(reading, meta) || !reading.board.includes(".")) return;
+  void evaluateAndRender({ reading, ours: meta.ourScore, theirs: meta.theirScore, locked: getActiveLockedSet() });
+}
+
 
 function cancelSearch() {
   pendingAdvice = null;
@@ -90,7 +105,7 @@ function invalidateSamples() {
 // Withdrawing an obsolete tip is not a new match or an accepted reading.
 // Preserve both the last committed position and the samples collected so far.
 function withdrawAdvice() {
-  dealerRoutes?.hold();
+  holdDealerFrame();
   cancelSearch();
   nextRecheck = performance.now() + 600;
   latchedAdvice = null;
@@ -122,7 +137,7 @@ function updateDiagnostics() {
 }
 
 function showUnavailable(spec) {
-  dealerRoutes?.hold();
+  holdDealerFrame();
   invalidateSamples();
   automaticInvalid = true;
   latchedAdvice = null;
@@ -139,7 +154,7 @@ function checkCapture() {
   updateDiagnostics();
   if (editingScoreSide !== null || activePickerTarget !== null) return;
   const now = performance.now();
-  if ((pendingAdvice || latchedAdvice) && (now >= (latchedAdvice?.heldUntil ?? Infinity) ||
+  if ((pendingAdvice || latchedAdvice || (strategyMode === "houseBook" && certifiedDealerFrame)) && (now >= (latchedAdvice?.heldUntil ?? Infinity) ||
       (source.lastResult !== null && now - source.lastResult >= 1200))) {
     withdrawAdvice();
     resetCache = true;
@@ -740,8 +755,8 @@ function countOther20Cards(reading, excludeZone, excludeIdx) {
 
 /** `editSummary` is a spec describing what the player just changed (shown at the start of the status bar). */
 function commitInteractiveEdit(editSummary, nextLocked = null, editedSlot = null) {
-  const observedTurn = acceptedMeta?.turn;
-  dealerRoutes?.hold();
+  const observedTurn = certifiedDealerFrame ? acceptedMeta?.turn : "unknown";
+  holdDealerFrame();
   const reading = ensureEditableReading();
   lastReading = reading;
   manualOverrideActive = true;
@@ -804,7 +819,10 @@ function commitInteractiveEdit(editSummary, nextLocked = null, editedSlot = null
   stateMachine.correct(reading, meta, locked, editedSlot);
   acceptedRead = reading;
   acceptedMeta = meta;
-  dealerRoutes?.observe(reading, meta);
+  if (strategyMode === "houseBook" && routeFrame(reading, meta)) {
+    certifiedDealerFrame = true;
+    dealerRoutes?.observe(reading, meta);
+  }
   if (ourScore === null || theirScore === null) {
     latchedAdvice = null;
     setStatus(msg("status.editNeedScores", { edit: editSummary }));
@@ -1033,6 +1051,7 @@ function renderVisualBoard(args) {
     warning = null,
     themeOverride = null,
     yieldToPlayer = false,
+    dealerFallback = false,
   } = args;
   if (!bannerTitle) {
     bannerBadge = bannerBadge ?? msg("hero.waiting");
@@ -1094,7 +1113,7 @@ function renderVisualBoard(args) {
 
   if (topOption) {
     const act = topOption.action;
-    badgeEl.textContent = yieldToPlayer ? tr("hero.yieldBadge") : tr(act.kind === "play" && isLockedWin ? "hero.badge.lockedWin" : `hero.badge.${act.kind}`);
+    badgeEl.textContent = dealerFallback ? tr("strategy.generalFallback") : yieldToPlayer ? tr("hero.yieldBadge") : tr(act.kind === "play" && isLockedWin ? "hero.badge.lockedWin" : `hero.badge.${act.kind}`);
     const reasonLabel = reasonKey ? reasonText(reasonKey, lang) : "";
     if (reasonLabel) {
       reasonEl.textContent = reasonLabel;
@@ -1415,13 +1434,25 @@ async function evaluateAndRender({
   statusPrefix = null,
 }) {
   locked = new Set(locked);
-  if (strategyMode === "houseBook") {
-    cancelSearch();
-    latchedAdvice = null;
-    const title = msg("strategy.bookMode");
-    setStatus(title);
-    renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours", lockedSlots: locked, bannerTitle: title });
-    return;
+  const dealerFallback = strategyMode === "houseBook";
+  if (dealerFallback) {
+    if (!certifiedDealerFrame || reading !== acceptedRead || acceptedMeta?.turn !== "ours" ||
+        !routeFrame(reading, acceptedMeta) || warning) {
+      cancelSearch();
+      latchedAdvice = null;
+      const title = msg("status.confirming");
+      setStatus(title);
+      renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, lockedSlots: locked, bannerTitle: title });
+      return;
+    }
+    if (dealerRoutes?.current() || dealerRoutes?.loading()) {
+      cancelSearch();
+      latchedAdvice = null;
+      const title = msg("strategy.bookMode");
+      setStatus(title);
+      renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours", lockedSlots: locked, bannerTitle: title });
+      return;
+    }
   }
   const yieldToPlayer = strategyMode === "yield";
   const request = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked };
@@ -1430,11 +1461,15 @@ async function evaluateAndRender({
   const lockedArr = [...locked].sort((a, b) => a - b);
   const left = Math.max(0, 4 - lockedArr.length);
   const pos = PortauPosition.read(reading, ours, theirs, lockedArr, left, 4);
+  if (!pos) {
+    showUnavailable(msg("status.confirming"));
+    return;
+  }
   let options;
   try {
     const task = search.run(reading, ours, theirs, lockedArr, yieldToPlayer);
     // A confirmed board can be displayed before its recommendation is ready.
-    const title = msg("status.searching");
+    const title = msg(dealerFallback ? "strategy.generalFallback" : "status.searching");
     setStatus(title);
     renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours",
       lockedSlots: locked, bannerBadge: msg("banner.pending.badge"), bannerTitle: title });
@@ -1445,6 +1480,7 @@ async function evaluateAndRender({
   }
   if (pendingAdvice !== request) return;
   pendingAdvice = null;
+  if (dealerFallback && (!certifiedDealerFrame || reading !== acceptedRead || dealerRoutes?.current() || dealerRoutes?.loading())) return;
   if (!options?.length) {
     setStatus(msg("banner.noMoves.title"));
     latchedAdvice = null;
@@ -1467,7 +1503,7 @@ async function evaluateAndRender({
   const voicePrompt = yieldToPlayer ? null : voiceText(top.action, reading.ours, locked, getLang());
   const alternatives = yieldToPlayer ? [] : visibleAlternativeOptions(options);
 
-  if (stepIndex !== null && !yieldToPlayer) {
+  if (stepIndex !== null && !yieldToPlayer && !dealerFallback) {
     recorder.attachAdvice(
       {
         searchAction: top.label,
@@ -1494,12 +1530,14 @@ async function evaluateAndRender({
     isCloseTie,
     warning,
     yieldToPlayer,
+    dealerFallback,
   };
 
   setStatus((lang) => {
     const head = [tr("status.score", { ours, theirs }, lang), statusPrefix ? resolve(statusPrefix, lang) : null]
       .filter(Boolean)
       .join(" · ");
+    if (dealerFallback) return `${head} · ${tr("strategy.generalFallback", {}, lang)} · ${tr("status.best", { action: actionText(top.action, lang) }, lang)}`;
     if (yieldToPlayer) return `${head} · ${tr("hero.yieldBadge", {}, lang)}`;
     const reason = reasonKey ? ` [${reasonText(reasonKey, lang)}]` : "";
     const tie = isCloseTie ? tr("status.tieNote", {}, lang) : "";
@@ -1519,6 +1557,7 @@ async function evaluateAndRender({
     isCloseTie,
     warning,
     yieldToPlayer,
+    dealerFallback,
   });
 
   const voiceSig = `${reading.board.join(",")}|${reading.ours.join(",")}|${ours}:${theirs}|${lockedArr.join(",")}|${voicePrompt}`;
@@ -1557,7 +1596,12 @@ async function pollOnce() {
     const guarded = manualOverrideActive && current.inGame &&
       rawSigOf(det.reading, current, det.visualLockedSlots) === manualGuardRawSig;
     const advice = pendingAdvice ?? latchedAdvice;
-    if (advice && !guarded && shouldRetireAdvice(advice, det.reading, current, det.visualLockedSlots)) {
+    if (strategyMode === "houseBook" && certifiedDealerFrame && !guarded &&
+        (!current.inGame || !sameReading(det.reading, acceptedRead) || current.turn !== acceptedMeta?.turn ||
+         current.ourScore !== acceptedMeta.ourScore || current.theirScore !== acceptedMeta.theirScore ||
+         addsLocks(det.visualLockedSlots, current))) {
+      withdrawAdvice();
+    } else if (advice && !guarded && shouldRetireAdvice(advice, det.reading, current, det.visualLockedSlots)) {
       withdrawAdvice();
     }
     if (!samples.length && current.inGame) {
@@ -1667,6 +1711,7 @@ async function pollOnce() {
     lastRawCameraSig = currentRawSig;
 
     if (!meta.inGame) {
+      holdDealerFrame();
       if (meta.settlement) {
         cancelSearch();
         nextRecheck = null;
@@ -1791,7 +1836,7 @@ async function pollOnce() {
     if (dec === "wait") {
       automaticInvalid = true;
       recheck = slotsToRecheck([...frames, reading], acceptedRead);
-      if (!metaConflict && !addsLocks(fusedLocks, meta) && frames.every((r, i) => canHoldHoverLatch(r, metas[i]))) {
+      if (strategyMode !== "houseBook" && !metaConflict && !addsLocks(fusedLocks, meta) && frames.every((r, i) => canHoldHoverLatch(r, metas[i]))) {
         setStatus(msg("status.latched"));
         return;
       }
@@ -1915,8 +1960,10 @@ async function pollOnce() {
       correctedJokerSlot: outcome.correctedJokerSlot,
     });
     const activeMatchID = recorder.matchID;
-    dealerRoutes?.observe(reading, meta, { auto: !outcome.warning });
+    certifiedDealerFrame = Boolean(!outcome.warning && !outcome.warningSpec && routeFrame(reading, meta));
     syncManualPickers(reading, meta, outcome.lockedSlots, manualOverrideActive);
+    if (certifiedDealerFrame) dealerRoutes?.observe(reading, meta, { auto: true });
+    else holdDealerFrame();
 
     if (!reading.board.includes(".")) {
       latchedAdvice = null;
@@ -2013,6 +2060,7 @@ async function pollOnce() {
 }
 
 function stopCapture() {
+  certifiedDealerFrame = false;
   dealerRoutes?.reset();
   void flushInterruptedMatch();
   clearPollLoop();
@@ -2196,7 +2244,11 @@ async function init() {
   $("btn-share").addEventListener("click", startCapture);
   $("btn-toggle").addEventListener("click", () => {
     isPaused = !isPaused;
-    if (isPaused) dealerRoutes?.hold();
+    if (isPaused) {
+      holdDealerFrame();
+      latchedAdvice = null;
+      renderVisualBoard({ reading: lastReading, bannerTitle: msg("status.paused") });
+    }
     invalidateSamples();
     automaticInvalid = true;
     bindText("btn-toggle", isPaused ? "btn.resume" : "btn.pause");
@@ -2214,7 +2266,16 @@ async function init() {
   $("btn-bind-dir")?.addEventListener("click", bindLocalDirectory);
 
   dealerRoutes = setupDealerRoutePanel({ getNode: $, getLang,
-    getFrame: () => automaticInvalid && !manualOverrideActive ? null : routeFrame(acceptedRead, acceptedMeta) });
+    getFrame: () => certifiedDealerFrame && !automaticInvalid && !isPaused ? routeFrame(acceptedRead, acceptedMeta) : null,
+    allowAction: action => {
+      if (action.kind !== "tradeOne" && action.kind !== "tradeAll") return true;
+      const locked = getActiveLockedSet();
+      if (action.kind === "tradeOne") return locked.size < 4 && !locked.has(action.index);
+      const frame = acceptedMeta && acceptedRead;
+      return frame && PortauPosition.read(frame, acceptedMeta.ourScore, acceptedMeta.theirScore,
+        [...locked], Math.max(0, 4 - locked.size))?.actions().some(a => a.kind === "tradeAll");
+    },
+    onChange: refreshDealerAdvice });
   dealerRoutes.setEnabled(strategyMode === "houseBook");
   $("dealer-route-panel").addEventListener("toggle",syncPipWindowSize);
   onLangChange(dealerRoutes.paint);
@@ -2231,7 +2292,7 @@ async function init() {
     window.speechSynthesis?.cancel();
     // Re-evaluate only a settled, valid frame; never force a turn on a stale one.
     const reading = acceptedRead, meta = acceptedMeta;
-    if (next === "houseBook" && !isPaused && !automaticInvalid && !manualOverrideActive &&
+    if (next === "houseBook" && certifiedDealerFrame && !isPaused && !automaticInvalid && !manualOverrideActive &&
         meta?.inGame && reading && !validateConservationIssue(reading)) {
       dealerRoutes?.observe(reading, meta, { auto: true });
     }

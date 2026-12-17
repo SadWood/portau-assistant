@@ -50,7 +50,9 @@ Install the extension on the computer that runs the game. You need Chrome or Edg
 
 The assistant automatically adapts to **16:9, 16:10 and 21:9**. Share the full game window so the outermost cards, both portraits and both scores stay visible. The assistant ignores black bars and locates the table and the side controls independently.
 
-Choose the match strategy manually. **Dealer · Opening book** uses the offline book when the opening and subsequent cards match; no seed is displayed. **Player · General strategy** uses tactical analysis. **Friendly practice · Try to lose** is opt-in and off by default. Use it only with a consenting friend. It shows legal moves aiming for a loss, with no probability estimates or voice tips in this mode. The outcome still depends on the cards and on how your friend plays.
+Choose the match strategy manually. **Dealer · Opening book** uses the offline book when the opening and subsequent cards match; no seed is displayed. **Player · General strategy** uses tactical analysis. **Tenno · Try to lose** is opt-in and off by default. Use it only with another consenting Tenno. It shows legal moves aiming for a loss, with no probability estimates or voice tips in this mode. The outcome still depends on the cards and on how the other player plays.
+
+If the dealer book has no matching move, a confirmed position still gets a labeled general recommendation. An unclear card, score or turn hides both kinds of advice until confirmed.
 
 Each board slot can be empty, hold a Joker, or hold an ordinary card whose rank is fixed by the slot. The assistant combines the scores for all ordinary ranks on the board. It still reads individual ranks in both hands and waits when the image is unclear.
 
