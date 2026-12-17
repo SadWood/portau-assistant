@@ -383,7 +383,7 @@ function addsLocks(locks, meta) {
 }
 
 function maybeSpeakPrompt(voicePrompt, sig, force = false) {
-  if (strategyMode === "yield" || !voicePrompt) return;
+  if (!voicePrompt) return;
   const chk = $("chk-voice");
   if (!chk || !chk.checked) return;
   if (!force && sig === lastSpokenSig) return;
@@ -1543,7 +1543,7 @@ async function evaluateAndRender({
   const isLockedWin = !yieldToPlayer && top.meanWinShare >= 0.999 && top.action.kind === "play";
   const topPct = Math.round(top.meanWinShare * 100);
   const { reasonKey, isCloseTie } = yieldToPlayer ? { reasonKey: "", isCloseTie: false } : explainSearchRecommendation(pos, options);
-  const voicePrompt = yieldToPlayer ? null : voiceText(top.action, reading.ours, locked, getLang());
+  const voicePrompt = voiceText(top.action, reading.ours, locked, getLang());
   const alternatives = yieldToPlayer ? [] : visibleAlternativeOptions(options);
 
   if (stepIndex !== null && !yieldToPlayer && !dealerFallback) {
@@ -1604,7 +1604,7 @@ async function evaluateAndRender({
   });
 
   const voiceSig = `${reading.board.join(",")}|${reading.ours.join(",")}|${ours}:${theirs}|${lockedArr.join(",")}|${voicePrompt}`;
-  maybeSpeakPrompt(voicePrompt, voiceSig);
+  if (!isPaused) maybeSpeakPrompt(voicePrompt, voiceSig);
 }
 
 function settlementTitle(outcome, opponentName, ourScore, theirScore) {
@@ -2351,7 +2351,7 @@ async function init() {
     if (!ev.target.checked) {
       lastSpokenSig = null;
       try { window.speechSynthesis?.cancel(); } catch {}
-    } else if (strategyMode !== "yield" && latchedAdvice?.topOption && !latchedAdvice.yieldToPlayer) {
+    } else if (latchedAdvice?.topOption) {
       const prompt = voiceText(latchedAdvice.topOption.action, latchedAdvice.ours, latchedAdvice.lockedSlots, getLang());
       maybeSpeakPrompt(prompt, `manual-voice-${Date.now()}`, true);
     }

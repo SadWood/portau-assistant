@@ -52,7 +52,14 @@ try {
   assert.notDeepEqual(yielding[0].action, searchPortauV2(pos)[0].action);
   assert.equal(yielding[0].scenarios[0].losses, yielding[0].scenarios[0].resolved);
   assert.ok(yielding[0].scenarios[0].losses > 0);
-  assert.equal(replies, strategyCases.length + 3, "local fallback must not mask a broken worker");
+  const safeLossReading = {
+    board: ["A", "2", "3", "4", ".", "6", ".", "8", "9", "10", "J", "Q", "K"],
+    ours: ["5", "7", "A", "2"],
+    theirs: ["9", "10", "J", "Q"],
+  };
+  const fastYield = await search.run(safeLossReading, 2, 20, [], true);
+  assert.equal(fastYield[0].action.kind, "play", "safely losing yield mode prefers quick play over stalling swaps");
+  assert.equal(replies, strategyCases.length + 4, "local fallback must not mask a broken worker");
   console.log("[PASS] module worker matches the original 256-trial search, finished and invalid positions");
 } finally {
   await thread?.terminate();

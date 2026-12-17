@@ -896,15 +896,35 @@ export function searchPortauV2(start, trials = 256, seed = 0x504f52544155n, { yi
   }
 
   if (!yielding) return rankSearchOptions(evaluated);
+  const blanks = countBlanks(start.board);
+  const opp = 1 - start.turn;
+  const SAFE_FAIL_RATE = 0.08;
+  const paceRank = (k) => (k === "play" ? 0 : k === "tradeAll" ? 1 : k === "reclaim" ? 2 : 3);
+  const stallPen = (k) => (k === "play" ? 0 : k === "tradeAll" ? 0.05 : k === "reclaim" ? 0.07 : 0.10);
+  const failRate = (opt) => 1 - opt.scenarios[0].losses / Math.max(1, opt.totalResolved + opt.unresolvedTrials);
+  const isImmLoss = (opt) =>
+    blanks === 1 && opt.action.kind === "play" &&
+    start.scores[start.turn] + opt.immediatePoints < start.scores[opp];
   return evaluated.sort((a, b) => {
     const x = a.option, y = b.option;
-    // Losses, not (1 - win share), are the explicit objective.
-    // Count unresolved trials conservatively so a loop is not a "success".
-    return y.scenarios[0].losses - x.scenarios[0].losses ||
-      x.meanWinShare - y.meanWinShare ||
-      x.meanPlies - y.meanPlies ||
-      x.meanMargin - y.meanMargin ||
-      a.index - b.index;
+    const xImm = isImmLoss(x), yImm = isImmLoss(y);
+    if (xImm !== yImm) return xImm ? -1 : 1;
+    const xf = failRate(x), yf = failRate(y);
+    const xSafe = xf <= SAFE_FAIL_RATE, ySafe = yf <= SAFE_FAIL_RATE;
+    if (xSafe !== ySafe) return xSafe ? -1 : 1;
+    if (xSafe) {
+      return (x.meanPlies - y.meanPlies) ||
+        (paceRank(x.action.kind) - paceRank(y.action.kind)) ||
+        (xf - yf) ||
+        (x.meanWinShare - y.meanWinShare) ||
+        (a.index - b.index);
+    }
+    const sx = xf + 0.01 * x.meanPlies + stallPen(x.action.kind);
+    const sy = yf + 0.01 * y.meanPlies + stallPen(y.action.kind);
+    return (sx - sy) ||
+      (x.meanPlies - y.meanPlies) ||
+      (x.meanWinShare - y.meanWinShare) ||
+      (a.index - b.index);
   }).map(x => x.option);
 }
 

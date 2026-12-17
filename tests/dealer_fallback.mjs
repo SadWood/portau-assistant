@@ -71,4 +71,14 @@ assert.equal(renders.at(-1).bookAdvice,true,"a late fallback cannot cover newly 
 context.acceptedMeta={...meta,turn:"unknown"};
 await run();
 assert.equal(calls.length,3);
+
+// Yield mode also calls maybeSpeakPrompt so TTS plays when enabled.
+context.acceptedMeta={...meta,turn:"ours"};
+context.strategyMode="yield";
+rec=null;
+const beforeYieldVoice=spoken.length;
+const yieldPending=run();
+calls[3].resolve([option]);await yieldPending;
+assert.equal(renders.at(-1).yieldToPlayer,true);
+assert.equal(spoken.length,beforeYieldVoice+1,"yield mode speaks recommended move when TTS is enabled");
 console.log("[PASS] dealer fallback guards, book priority, uncertain OCR and late worker replies");

@@ -558,7 +558,19 @@ export class MatchStateMachine {
       const scoresShrankSharply =
         (prev.ourScore !== null && meta.ourScore !== null && prev.ourScore - meta.ourScore >= 5) ||
         (prev.theirScore !== null && meta.theirScore !== null && prev.theirScore - meta.theirScore >= 5);
-      if ((currBoardFilled <= 2 && prevBoardFilled >= 4) || boardShrankSharply || scoresReset || scoresShrankSharply) {
+      const bothZeroOpening =
+        currBoardFilled === 1 &&
+        prevBoardFilled === 1 &&
+        prev.ourScore === 0 &&
+        prev.theirScore === 0 &&
+        meta.ourScore === 0 &&
+        meta.theirScore === 0;
+      const openingReplaced =
+        bothZeroOpening &&
+        (reading.board.some((c, i) => c !== prev.reading.board[i]) ||
+          (reading.ours.some((c, i) => c !== prev.reading.ours[i]) &&
+            reading.theirs.some((c, i) => c !== prev.reading.theirs[i])));
+      if ((currBoardFilled <= 2 && prevBoardFilled >= 4) || boardShrankSharply || scoresReset || scoresShrankSharply || openingReplaced) {
         this.resetMatch();
         prev = null;
         isNewMatch = true;

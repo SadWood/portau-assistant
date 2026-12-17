@@ -355,6 +355,34 @@ function testStateMachineAndRecorder() {
   assert.equal(sNextMatch.kind, "committed");
   assert.equal(sNextMatch.isNewMatch, true);
 
+  // Opening-to-opening transition at 0-0 with the same single board card (e.g. both deals start with A).
+  const smZero = new MatchStateMachine();
+  const rOpen0 = { board: ["A", ...Array(12).fill(".")], ours: ["7", "K", "2", "A"], theirs: ["K", "Q", "8", "9"] };
+  const rOpen1 = { board: ["A", ...Array(12).fill(".")], ours: ["A", "10", "2", "6"], theirs: ["Q", "2", "Joker", "J"] };
+  const mZeroTheirs = { inGame: true, ourScore: 0, theirScore: 0, turn: "theirs" };
+  const mZeroOurs = { inGame: true, ourScore: 0, theirScore: 0, turn: "ours" };
+  assert.equal(smZero.step(rOpen0, mZeroTheirs).kind, "committed");
+  const zeroRec = new MatchRecorder();
+  zeroRec.recordStep({ reading: rOpen0, meta: mZeroTheirs, lockedSlots: [], minConfidence: 0.9 });
+  // A legal full exchange by theirs alone must NOT reset the match.
+  const sOnlyTheirsChanged = smZero.step({ ...rOpen0, theirs: ["Q", "2", "Joker", "J"] }, mZeroOurs);
+  assert.equal(sOnlyTheirsChanged.kind, "committed");
+  assert.equal(sOnlyTheirsChanged.isNewMatch, false);
+  // Both hands changing at 0-0 must reset the match and start a fresh recorder trajectory.
+  const smZeroSameOpen = new MatchStateMachine();
+  assert.equal(smZeroSameOpen.step(rOpen0, mZeroTheirs).kind, "committed");
+  const sBothHandsChanged = smZeroSameOpen.step(rOpen1, mZeroOurs);
+  assert.equal(sBothHandsChanged.kind, "committed");
+  assert.equal(sBothHandsChanged.isNewMatch, true);
+  assert.equal(zeroRec.startsTrajectory(rOpen1, sBothHandsChanged.isNewMatch), true);
+  // Different single opening card at 0-0 must also reset the match.
+  const smZeroDiffBoard = new MatchStateMachine();
+  assert.equal(smZeroDiffBoard.step(rOpen0, mZeroTheirs).kind, "committed");
+  const rOpenDiff = { board: [".", ".", ".", ".", "5", ...Array(8).fill(".")], ours: ["7", "K", "2", "A"], theirs: ["K", "Q", "8", "9"] };
+  const sDiffBoard = smZeroDiffBoard.step(rOpenDiff, mZeroTheirs);
+  assert.equal(sDiffBoard.kind, "committed");
+  assert.equal(sDiffBoard.isNewMatch, true);
+
   const basePatch = new Float32Array(2000).fill(0.5);
   const softDrift = new Float32Array(2000).fill(0.508);
   const localizedDiff = new Float32Array(2000).fill(0.5);
