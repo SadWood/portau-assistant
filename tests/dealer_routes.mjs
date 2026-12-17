@@ -4,8 +4,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { decodeRouteShard, DealerRouteTracker } from "../extension/src/dealer_routes.js";
-import { replayBookSolution } from "../extension/src/opening_lab.js";
-import { PortauPosition } from "../extension/src/search_engine.js";
+import { OpeningLab, advance, bookDealer, legalMoves, replayBookSolution, takeFrame } from "../extension/src/opening_lab.js";
+import { solveMidgameWin } from "../extension/src/opening_replan.js";
+import { PortauPosition, actionEquals } from "../extension/src/search_engine.js";
 import { setupDealerRoutePanel } from "../extension/src/dealer_route_panel.js";
 
 const legacyRoot=process.argv[2];
@@ -149,4 +150,176 @@ assert.equal(notFound.current(),null);
 assert.equal(notFound.loading(),false);
 await notFound.observe(read,meta,auto);
 assert.equal(misses,1,"unmatched opening does not re-read the book on every frame");
+
+// Midgame live replanning when dealer deviates from the static route while deck remains tracked.
+{
+  const shard7 = await load(6);
+  const fixtures = [
+    {
+      name: "two-candidate-proactive-trade",
+      steps: [
+        { turn: "theirs", ourScore: 0, theirScore: 0, board: [".",".",".",".",".",".","7",".",".",".",".",".","."], ours: ["9","6","6","5"], theirs: ["9","5","K","6"] },
+        { turn: "ours", ourScore: 0, theirScore: 2, board: [".",".",".",".",".",".","7",".","9",".",".",".","."], ours: ["9","6","6","5"], theirs: ["5","K","6","Q"] },
+        { turn: "theirs", ourScore: 2, theirScore: 2, board: [".",".",".",".",".","6","7",".","9",".",".",".","."], ours: ["9","6","5","2"], theirs: ["5","K","6","Q"] },
+        { turn: "ours", ourScore: 2, theirScore: 4, board: [".",".",".",".","5","6","7",".","9",".",".",".","."], ours: ["9","6","5","2"], theirs: ["K","6","Q","K"] },
+        { turn: "theirs", ourScore: 4, theirScore: 4, board: [".","2",".",".","5","6","7",".","9",".",".",".","."], ours: ["9","6","5","7"], theirs: ["K","6","Q","K"] },
+        { turn: "theirs", ourScore: 4, theirScore: 3, board: [".","2",".",".","5","6","7",".","9",".",".",".","."], ours: ["9","6","5","7"], theirs: ["K","Q","K","A"] },
+        { turn: "ours", ourScore: 4, theirScore: 5, board: [".","2",".",".","5","6","7",".","9",".",".",".","K"], ours: ["9","6","5","7"], theirs: ["Q","K","A","10"] },
+        { turn: "theirs", ourScore: 4, theirScore: 5, board: [".","2",".",".","5","6","7",".","9",".",".",".","K"], ours: ["Joker","Joker","Q","A"], theirs: ["Q","K","A","10"] },
+        { turn: "ours", ourScore: 4, theirScore: 9, board: [".","2",".",".","5","6","7",".","9",".",".","Q","K"], ours: ["Joker","Joker","Q","A"], theirs: ["K","A","10","J"] },
+        { turn: "theirs", ourScore: 11, theirScore: 9, board: [".","2",".",".","5","6","7","*","9",".",".","Q","K"], ours: ["Joker","Q","A","8"], theirs: ["K","A","10","J"] },
+        { turn: "ours", ourScore: 11, theirScore: 13, board: [".","2",".",".","5","6","7","*","9","10",".","Q","K"], ours: ["Joker","Q","A","8"], theirs: ["K","A","J","2"] },
+        { turn: "theirs", ourScore: 18, theirScore: 13, board: [".","2",".",".","5","6","7","*","9","10","*","Q","K"], ours: ["Q","A","8","10"], theirs: ["K","A","J","2"] },
+        { turn: "ours", ourScore: 18, theirScore: 15, board: ["A","2",".",".","5","6","7","*","9","10","*","Q","K"], ours: ["Q","A","8","10"], theirs: ["K","J","2","8"] },
+        { turn: "theirs", ourScore: 18, theirScore: 15, board: ["A","2",".",".","5","6","7","8","9","10","*","Q","K"], ours: ["Q","A","10","Joker"], theirs: ["K","J","2","8"] },
+        { turn: "theirs", ourScore: 18, theirScore: 14, board: ["A","2",".",".","5","6","7","8","9","10","*","Q","K"], ours: ["Q","A","10","Joker"], theirs: ["J","2","8","Q"] },
+        { turn: "theirs", ourScore: 18, theirScore: 13, board: ["A","2",".",".","5","6","7","8","9","10","*","Q","K"], ours: ["Q","A","10","Joker"], theirs: ["J","8","Q","Joker"] },
+        { turn: "ours", ourScore: 18, theirScore: 17, board: ["A","2","*",".","5","6","7","8","9","10","*","Q","K"], ours: ["Q","A","10","Joker"], theirs: ["J","8","Q","2"] },
+      ],
+    },
+    {
+      name: "single-candidate-double-trade",
+      steps: [
+        { turn: "theirs", ourScore: 0, theirScore: 0, board: [".",".",".",".",".",".","7",".",".",".",".",".","."], ours: ["A","6","3","5"], theirs: ["Joker","3","10","Joker"] },
+        { turn: "ours", ourScore: 0, theirScore: 2, board: ["*",".",".",".",".",".","7",".",".",".",".",".","."], ours: ["A","6","3","5"], theirs: ["3","10","Joker","3"] },
+        { turn: "theirs", ourScore: 4, theirScore: 2, board: ["*",".","3",".",".",".","7",".",".",".",".",".","."], ours: ["A","6","5","Joker"], theirs: ["3","10","Joker","3"] },
+        { turn: "ours", ourScore: 4, theirScore: 9, board: ["*","*","3",".",".",".","7",".",".",".",".",".","."], ours: ["A","6","5","Joker"], theirs: ["3","10","3","4"] },
+        { turn: "theirs", ourScore: 11, theirScore: 9, board: ["*","*","3",".","5",".","7",".",".",".",".",".","."], ours: ["A","6","Joker","5"], theirs: ["3","10","3","4"] },
+        { turn: "ours", ourScore: 11, theirScore: 16, board: ["*","*","3","4","5",".","7",".",".",".",".",".","."], ours: ["A","6","Joker","5"], theirs: ["3","10","3","7"] },
+        { turn: "theirs", ourScore: 18, theirScore: 16, board: ["*","*","3","4","5","6","7",".",".",".",".",".","."], ours: ["A","Joker","5","K"], theirs: ["3","10","3","7"] },
+        { turn: "theirs", ourScore: 18, theirScore: 15, board: ["*","*","3","4","5","6","7",".",".",".",".",".","."], ours: ["A","Joker","5","K"], theirs: ["10","3","7","J"] },
+        { turn: "theirs", ourScore: 18, theirScore: 14, board: ["*","*","3","4","5","6","7",".",".",".",".",".","."], ours: ["A","Joker","5","K"], theirs: ["10","7","J","Joker"] },
+        { turn: "ours", ourScore: 18, theirScore: 16, board: ["*","*","3","4","5","6","7",".",".","10",".",".","."], ours: ["A","Joker","5","K"], theirs: ["7","J","Joker","10"] },
+        { turn: "theirs", ourScore: 20, theirScore: 16, board: ["*","*","3","4","5","6","7",".",".","10",".",".","K"], ours: ["A","Joker","5","K"], theirs: ["7","J","Joker","10"] },
+        { turn: "ours", ourScore: 20, theirScore: 20, board: ["*","*","3","4","5","6","7",".",".","10","J",".","K"], ours: ["A","Joker","5","K"], theirs: ["7","Joker","10","J"] },
+        { turn: "ours", ourScore: 19, theirScore: 20, board: ["*","*","3","4","5","6","7",".",".","10","J",".","K"], ours: ["A","Joker","K","9"], theirs: ["7","Joker","10","J"] },
+        { turn: "theirs", ourScore: 23, theirScore: 20, board: ["*","*","3","4","5","6","7",".","9","10","J",".","K"], ours: ["A","Joker","K","A"], theirs: ["7","Joker","10","J"] },
+        { turn: "ours", ourScore: 23, theirScore: 27, board: ["*","*","3","4","5","6","7","*","9","10","J",".","K"], ours: ["A","Joker","K","A"], theirs: ["7","10","J","K"] },
+      ],
+    },
+  ];
+
+  for (const fx of fixtures) {
+    const tracker = new DealerRouteTracker();
+    const lab = new OpeningLab();
+    for (let i = 0; i < fx.steps.length; i++) {
+      const s = fx.steps[i];
+      const p = takeFrame(s, [s.ourScore, s.theirScore], s.turn);
+      if (i === 0) {
+        assert.ok(await tracker.start(p, async () => shard7));
+        assert.ok(await lab.start(p, async () => shard7));
+      } else {
+        tracker.observe(p);
+        lab.observe(p);
+      }
+      assert.equal(tracker.status, "tracking", `${fx.name} step ${i}: tracking`);
+      if (s.turn === "ours") {
+        const rec = tracker.recommendation();
+        assert.ok(rec?.action, `${fx.name} step ${i}: recommendation available`);
+        assert.deepEqual(Object.keys(rec).sort(), ["action", "confirmed", "outcome", "scores"]);
+        assert.equal(rec.outcome, "win");
+        assert.ok(rec.scores && rec.scores[0] > rec.scores[1]);
+        assert.ok(legalMoves(p).some(m => actionEquals(m, rec.action)));
+      }
+    }
+    let g = { ...lab.candidates[0].g };
+    for (let ply = 0; !g.p.finished && ply < 40; ply++) {
+      const a = g.p.turn === 1 ? bookDealer(g.p) : lab.recommendation("win")?.action;
+      assert.ok(a);
+      g = advance(g, a, g.deck);
+      lab.observe(g.p);
+    }
+    assert.equal(g.p.finished, true);
+    assert.ok(g.p.scores[0] > g.p.scores[1]);
+  }
+
+  // Consensus search & conflict refusal across multiple candidates.
+  const pConsensus = new PortauPosition({
+    board: [-1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, -1],
+    hands: [[0, 12, 1, 2], [3, 4, 5, 7]],
+    scores: [18, 19],
+    turn: 0,
+  });
+  const deckNeeds12 = [1, 12, 1, 1, 1, 1, 1];
+  const deckPrefers0 = [1, 1, 1, 1, 1, 1, 1];
+  const deckNeeds0 = [1, 0, 1, 1, 1, 1, 1];
+  assert.equal(solveMidgameWin({ p: pConsensus, i: 0, deck: deckNeeds12, discards: [], xrng: 1, round: 0 }).actions[0].slot, 12);
+  assert.equal(solveMidgameWin({ p: pConsensus, i: 0, deck: deckPrefers0, discards: [], xrng: 1, round: 0 }).actions[0].slot, 0);
+
+  const consensusLab = new OpeningLab();
+  consensusLab.status = "tracking";
+  consensusLab.observation = pConsensus;
+  consensusLab.confirmed = true;
+  consensusLab.candidates = [
+    { id: 1, seed: 1, weight: 10, deck: deckPrefers0, winner: new Map(), g: { p: pConsensus, i: 0, deck: deckPrefers0, discards: [], xrng: 1, round: 0 } },
+    { id: 2, seed: 2, weight: 10, deck: deckNeeds12, winner: new Map(), g: { p: pConsensus, i: 0, deck: deckNeeds12, discards: [], xrng: 1, round: 0 } },
+  ];
+  assert.equal(consensusLab.replanWin(), true);
+  assert.equal(consensusLab.recommendation("win")?.action?.slot, 12);
+
+  const conflictLab = new OpeningLab();
+  conflictLab.status = "tracking";
+  conflictLab.observation = pConsensus;
+  conflictLab.confirmed = true;
+  conflictLab.candidates = [
+    { id: 1, seed: 1, weight: 10, deck: deckNeeds12, winner: new Map(), g: { p: pConsensus, i: 0, deck: deckNeeds12, discards: [], xrng: 1, round: 0 } },
+    { id: 2, seed: 2, weight: 10, deck: deckNeeds0, winner: new Map(), g: { p: pConsensus, i: 0, deck: deckNeeds0, discards: [], xrng: 1, round: 0 } },
+  ];
+  assert.equal(conflictLab.replanWin(), false);
+  assert.equal(conflictLab.recommendation("win"), null);
+
+  // Unwinnable midgame state returns false and emits nothing.
+  const lostPos = new PortauPosition({
+    board: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, -1],
+    hands: [[12, 0, 1, 2], [3, 4, 5, 6]],
+    scores: [5, 25],
+    turn: 0,
+  });
+  const lostLab = new OpeningLab();
+  lostLab.status = "tracking";
+  lostLab.observation = lostPos;
+  lostLab.candidates = [{ id: 1, seed: 1, weight: 1, deck: [0, 1, 2], winner: new Map(), g: { p: lostPos, i: 0, deck: [0, 1, 2], discards: [], xrng: 1, round: 0 } }];
+  assert.equal(lostLab.replanWin(), false);
+  assert.equal(lostLab.recommendation("win"), null);
+
+  // Cross-reshuffle midgame replan.
+  const washPos = new PortauPosition({
+    board: [-1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, -1],
+    hands: [[1, 2, 3, 4], [5, 6, 7, 8]],
+    scores: [18, 17],
+    turn: 0,
+  });
+  const washDeck = [9];
+  const washLab = new OpeningLab();
+  washLab.status = "tracking";
+  washLab.observation = washPos;
+  washLab.confirmed = true;
+  washLab.candidates = [{ id: 99, seed: 99, weight: 1, deck: washDeck, winner: new Map(), g: { p: washPos, i: 0, deck: washDeck, discards: [0, 12, 10, 11], xrng: 123456789, round: 0 } }];
+  assert.equal(washLab.replanWin(), true);
+  let wg = washLab.candidates[0].g;
+  for (let ply = 0; !wg.p.finished && ply < 30; ply++) {
+    const a = wg.p.turn === 1 ? bookDealer(wg.p) : washLab.recommendation("win")?.action;
+    assert.ok(a);
+    wg = advance(wg, a, wg.deck);
+    washLab.observe(wg.p);
+  }
+  assert.equal(wg.p.finished, true);
+  assert.ok(wg.p.scores[0] > wg.p.scores[1]);
+
+  // Panel integration shows live replanned recommendation without exposing any RNG/seed details.
+  const steps = fixtures[1].steps;
+  const routePanel = setupDealerRoutePanel({
+    getNode: k => nodes[k],
+    getLang: () => "zh-CN",
+    getFrame: () => ({ board: steps[0].board, ours: steps[0].ours, theirs: steps[0].theirs }),
+    load: async () => shard7,
+  });
+  await routePanel.observe({ board: steps[0].board, ours: steps[0].ours, theirs: steps[0].theirs }, { inGame: true, ourScore: 0, theirScore: 0, turn: "theirs" }, { auto: true });
+  for (let i = 1; i <= 9; i++) {
+    const s = steps[i];
+    await routePanel.observe({ board: s.board, ours: s.ours, theirs: s.theirs }, { inGame: true, ourScore: s.ourScore, theirScore: s.theirScore, turn: s.turn });
+  }
+  assert.ok(routePanel.current()?.action, "dealer_route_panel surfaces replanned move");
+  assert.doesNotMatch(status(), /种子|seed/i);
+}
 console.log({win,tie,loss,scenarios,comparedActions,seedShown:false});

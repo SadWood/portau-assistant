@@ -1,5 +1,6 @@
 import { PortauPosition } from "./search_engine.js";
 import { openingActionCode, warframeStep } from "./opening_book_codec.js";
+import { solveMidgameWin } from "./opening_replan.js";
 export { warframeStep };
 
 const kinds = ["play", "reclaim", "tradeOne", "tradeAll"];
@@ -215,6 +216,21 @@ export function replayBookSolution(start, deck, solution, seed, onAction = null)
   return { rows, end: g, reshuffles };
 }
 
+function verifyAndBuildRoute(startG, actions) {
+  let g = startG;
+  const rows = new Map();
+  for (const a of actions) {
+    if (!legalMoves(g.p).some(b => choice(a) === choice(b))) return null;
+    if (g.p.turn === 1 && choice(a) !== choice(bookDealer(g.p))) return null;
+    rows.set(exactRouteKey(g), a);
+    const next = advance(g, a, g.deck);
+    if (next.crosses && !next.reshuffled) return null;
+    g = next;
+  }
+  if (!g.p.finished || g.p.scores[0] <= g.p.scores[1]) return null;
+  return { rows, end: g, usesReshuffle: true };
+}
+
 export class OpeningLab {
   session = 0;
   candidates = [];
@@ -226,12 +242,14 @@ export class OpeningLab {
   status = "idle";
   recovery = null;
   observationRevision = 0;
+  autoReplan = true;
+  lastReplanKey = null;
 
   reset() {
     this.session++;
     this.candidates = []; this.observation = null; this.opening = null; this.lastBoundary = null;
     this.observedMore = null; this.confirmed = false; this.status = "idle";
-    this.recovery = null; this.observationRevision++;
+    this.recovery = null; this.lastReplanKey = null; this.observationRevision++;
   }
 
   async start(p, load) {
@@ -362,7 +380,88 @@ export class OpeningLab {
     if (this.lastBoundary?.status === "reshuffle-verified" && this.observedMore && this.observedMore.length < 12) {
       this.observedMore.push(view(p));
     }
+    if (this.autoReplan && p.turn === 0 && !p.finished &&
+        this.candidates.length >= 1 && this.candidates.length <= 4 && !this.recommendation("win")) {
+      this.replanWin();
+    }
     return null;
+  }
+
+  replanWin(options = {}) {
+    if (this.status !== "tracking" || this.observation?.turn !== 0 || this.observation.finished) return false;
+    if (this.candidates.length < 1 || this.candidates.length > 4) return false;
+    if (this.recommendation("win")) return true;
+    const replanKey = JSON.stringify(this.candidates.map(c => [c.id, exactRouteKey(c.g)]));
+    if (this.lastReplanKey === replanKey) return false;
+    this.lastReplanKey = replanKey;
+
+    const existingAction = c => c.usesReshuffle ? c.winner?.get(exactRouteKey(c.g))
+      : c.g.round ? undefined : c.winner?.get(legacyRouteKey(c.g));
+
+    const planned = new Array(this.candidates.length).fill(null);
+    const firstActions = new Array(this.candidates.length).fill(null);
+    for (let i = 0; i < this.candidates.length; i++) {
+      const c = this.candidates[i];
+      const existing = existingAction(c);
+      if (existing) {
+        firstActions[i] = existing;
+        continue;
+      }
+      const sol = solveMidgameWin(c.g, options);
+      const built = sol ? verifyAndBuildRoute(c.g, sol.actions) : null;
+      if (!built) return false;
+      planned[i] = built;
+      firstActions[i] = sol.actions[0];
+    }
+
+    const install = (routes, actions) => {
+      for (let i = 0; i < this.candidates.length; i++) {
+        if (!routes[i]) continue;
+        const c = this.candidates[i];
+        c.winner = routes[i].rows;
+        c.usesReshuffle = true;
+        c.cost = null;
+        c.fallbackScores = undefined;
+        c.routeScores = routes[i].end.p.scores;
+        c.replanned = true;
+      }
+      return actions.length > 0;
+    };
+
+    if (firstActions.every(a => choice(a) === choice(firstActions[0]))) {
+      return install(planned, firstActions);
+    }
+
+    // Candidates disagreed on the first move; try finding a shared winning first action.
+    const rankedChoices = new Map();
+    for (let i = 0; i < this.candidates.length; i++) {
+      const a = firstActions[i];
+      const k = choice(a);
+      const entry = rankedChoices.get(k) ?? { action: a, weight: 0 };
+      entry.weight += this.candidates[i].weight ?? 1;
+      rankedChoices.set(k, entry);
+    }
+    const candidatesOrdered = [...rankedChoices.values()].sort((a, b) => b.weight - a.weight);
+
+    for (const { action } of candidatesOrdered) {
+      const k = choice(action);
+      const sharedRoutes = new Array(this.candidates.length).fill(null);
+      let allMatched = true;
+      for (let i = 0; i < this.candidates.length; i++) {
+        if (choice(firstActions[i]) === k) {
+          sharedRoutes[i] = planned[i];
+          continue;
+        }
+        const c = this.candidates[i];
+        const sol = solveMidgameWin(c.g, { ...options, optCap: options.optCap ?? 1500, firstAction: action });
+        const built = sol ? verifyAndBuildRoute(c.g, sol.actions) : null;
+        if (!built) { allMatched = false; break; }
+        sharedRoutes[i] = built;
+      }
+      if (allMatched) return install(sharedRoutes, [action]);
+    }
+
+    return false;
   }
 
   observe(p) {
@@ -412,6 +511,7 @@ export class OpeningLab {
     const fallbackScores = items[0].fallbackScores;
     if (!items.every(item => equal(item.fallbackScores ?? [], fallbackScores ?? []))) return null;
     return { action: items[0].a, costs: items.map(x => x.cost), observed: this.confirmed,
+      replanned: this.candidates.some(c => c.replanned),
       ...(fallbackScores ? { fallbackScores } : {}) };
   }
 }
