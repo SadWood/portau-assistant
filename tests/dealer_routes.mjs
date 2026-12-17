@@ -85,15 +85,21 @@ for(const {p,seed,tail,sol,reshuffled,ours,theirs} of samples){
  probe.observe(p);
  assert.equal(probe.recommendation(),null,"a persistent divergent route does not quietly restart");
 }
-const nodes=Object.fromEntries(["panel","start","stop","title","hint","status"].map(x=>["dealer-route-"+x,{addEventListener(_,cb){this.handler=cb}}]));
+const { readFileSync } = await import("node:fs");
+const appHtml = readFileSync(new URL("../extension/app.html", import.meta.url), "utf8");
+assert.equal(appHtml.includes("dealer-route-title"), false, "compact topbar omits legacy title");
+assert.equal(appHtml.includes("dealer-route-hint"), false, "compact topbar omits hint paragraph");
+const nodes=Object.fromEntries(["panel","start","stop","status"].map(x=>["dealer-route-"+x,{addEventListener(_,cb){this.handler=cb}}]));
 const sample=samples[0], panel=setupDealerRoutePanel({getNode:k=>nodes[k],getLang:()=>"zh-CN",getFrame:()=>sample.p,load});
 panel.setEnabled(false);assert.equal(nodes["dealer-route-panel"].hidden,true);
 panel.setEnabled(true);await nodes["dealer-route-start"].handler();
-assert.notEqual(nodes["dealer-route-status"].textContent,"未匹配到该开局。");
-assert.doesNotMatch(nodes["dealer-route-status"].textContent,/种子|seed/i);
+assert.notEqual(nodes["dealer-route-status"].textContent,"通用兜底");
+assert.notEqual(nodes["dealer-route-status"].title,"未匹配到该开局。");
+assert.doesNotMatch(nodes["dealer-route-status"].textContent+nodes["dealer-route-status"].title,/种子|seed/i);
 // Exercise the panel through accepted readings, including cancellation while loading.
 const node = key => nodes["dealer-route-" + key];
 const status = () => node("status").textContent;
+const detail = () => node("status").title;
 const rank = r => r < 0 ? "." : r === 13 ? "Joker" : "A23456789TJQK"[r];
 const toRank = r => r === 9 ? "10" : rank(r);
 const read = {board:sample.p.board.map(toRank), ours:sample.p.hands[0].map(toRank),
@@ -102,40 +108,51 @@ const meta = {inGame:true,ourScore:0,theirScore:0,turn:sample.p.turn ? "theirs" 
 const auto = {auto:true}, waiting = "等待完整开局。";
 const fakePanel = setupDealerRoutePanel({getNode:k=>nodes[k],getLang:()=>"zh-CN",
   getFrame:()=>sample.p,load});
-assert.equal(status(),waiting);
+assert.equal(status(),"牌谱待匹配");
+assert.equal(detail(),waiting);
+assert.equal(node("start").hidden,false);
+assert.equal(node("stop").hidden,true);
+assert.equal(node("start").textContent, sample.p.turn === 0 ? "确认(先)" : "确认(后)");
 await fakePanel.observe(read,{...meta,turn:"unknown"},auto);
 await fakePanel.observe(read,{...meta,ourScore:1},auto);
 await fakePanel.observe({...read,theirs:read.theirs.map((v,i)=>i?v:"?")},meta,auto);
 await fakePanel.observe(read,meta); // Manual edits may update a route but never auto-start it.
-assert.equal(status(),waiting);
+assert.equal(detail(),waiting);
 fakePanel.setEnabled(false);
 await fakePanel.observe(read,meta,auto);
-assert.equal(status(),waiting);
+assert.equal(detail(),waiting);
 fakePanel.setEnabled(true);
 fakePanel.reset();
 const pending = fakePanel.observe(read,meta,auto);
-assert.equal(status(),"正在读入本地牌谱…");
+assert.equal(status(),"匹配牌谱…");
+assert.equal(detail(),"正在读入本地牌谱…");
 node("stop").handler();
 await pending;
-assert.equal(status(),waiting,"stop cancels any in-flight match");
+assert.equal(status(),"牌谱待匹配");
+assert.equal(detail(),waiting,"stop cancels any in-flight match");
 await fakePanel.observe(read,meta,auto);
-assert.equal(status(),waiting,"the same game must not restart after stop");
+assert.equal(detail(),waiting,"the same game must not restart after stop");
 await node("start").handler();
-assert.notEqual(status(),waiting,"manual override still starts the route");
+assert.notEqual(detail(),waiting,"manual override still starts the route");
 fakePanel.reset();
 await fakePanel.observe(read,meta,auto);
-assert.notEqual(status(),waiting,"a new match can auto-start");
-assert.notEqual(status(),"未匹配到该开局。");
-assert.doesNotMatch(status(),/种子|seed/i);
-const afterStart = status();
+assert.notEqual(detail(),waiting,"a new match can auto-start");
+assert.notEqual(detail(),"未匹配到该开局。");
+assert.equal(node("start").hidden,true);
+assert.equal(node("stop").hidden,false);
+assert.doesNotMatch(status()+detail(),/种子|seed/i);
+const afterStart = status(), afterDetail = detail();
 await fakePanel.observe(read,meta,auto);
 assert.equal(status(),afterStart,"identical accepted frames keep the active route");
+assert.equal(detail(),afterDetail);
 fakePanel.hold();
+assert.equal(status(),"核对牌面…");
 assert.equal(fakePanel.current(),null,"pending OCR immediately hides a previously aligned route");
 await fakePanel.observe(read,{...meta,turn:"unknown"},auto);
 assert.equal(fakePanel.current(),null,"unknown turn cannot restore guidance");
 await fakePanel.observe(read,meta,auto);
 assert.equal(status(),afterStart,"confirmed original opening restores guidance");
+assert.equal(detail(),afterDetail);
 
 let misses=0;
 const notFound = setupDealerRoutePanel({getNode:k=>nodes[k],getLang:()=>"zh-CN",
@@ -145,7 +162,8 @@ await node("start").handler();
 assert.equal(misses,0,"a track first joined midgame cannot start from a later opening-looking frame");
 notFound.reset();
 await notFound.observe(read,meta,auto);
-assert.equal(status(),"未匹配到该开局。");
+assert.equal(status(),"通用兜底");
+assert.equal(detail(),"未匹配到该开局。");
 assert.equal(notFound.current(),null);
 assert.equal(notFound.loading(),false);
 await notFound.observe(read,meta,auto);
@@ -320,6 +338,6 @@ assert.equal(misses,1,"unmatched opening does not re-read the book on every fram
     await routePanel.observe({ board: s.board, ours: s.ours, theirs: s.theirs }, { inGame: true, ourScore: s.ourScore, theirScore: s.theirScore, turn: s.turn });
   }
   assert.ok(routePanel.current()?.action, "dealer_route_panel surfaces replanned move");
-  assert.doesNotMatch(status(), /种子|seed/i);
+  assert.doesNotMatch(status()+detail(), /种子|seed/i);
 }
 console.log({win,tie,loss,scenarios,comparedActions,seedShown:false});

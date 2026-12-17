@@ -183,7 +183,7 @@ export class MatchRecorder {
     const report = {
       schemaVersion: 2,
       lang,
-      appVersion: (globalThis.chrome?.runtime?.getManifest?.().version ?? "2.0.5") + "-ext",
+      appVersion: (globalThis.chrome?.runtime?.getManifest?.().version ?? "2.0.6") + "-ext",
       matchID: this.matchID,
       startedAt: this.startedAt.toISOString(),
       savedAt: now.toISOString(),

@@ -41,6 +41,11 @@
     <main id="board-stage" class="board-stage">
       <div class="stage-topbar">
         <div id="status-bar" class="status-bar"></div>
+        <div id="dealer-route-panel" class="route-inline">
+          <span id="dealer-route-status" class="pill pill-route" role="status"></span>
+          <button id="dealer-route-start" class="btn btn-xs" type="button"></button>
+          <button id="dealer-route-stop" class="btn btn-xs" type="button"></button>
+        </div>
         <select id="strategy-mode" data-i18n-aria="strategy.label" autocomplete="off">
           <option value="houseBook" data-i18n="strategy.houseBook" selected></option>
           <option value="player" data-i18n="strategy.player"></option>
@@ -50,13 +55,6 @@
       </div>
 
       <div id="live-diagnostics" hidden></div>
-      <details id="dealer-route-panel" open>
-        <summary id="dealer-route-title"></summary>
-        <p id="dealer-route-hint"></p>
-        <button id="dealer-route-start" class="btn btn-sm" type="button"></button>
-        <button id="dealer-route-stop" class="btn btn-sm" type="button"></button>
-        <p id="dealer-route-status" role="status"></p>
-      </details>
       <section id="hero-card" class="hero-card theme-idle">
         <div class="hero-accent"></div>
         <div class="hero-main">

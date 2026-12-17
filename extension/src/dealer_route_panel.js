@@ -28,19 +28,45 @@ export async function loadRouteShard(starter) {
 
 export function setupDealerRoutePanel({ getNode, getLang, getFrame, allowAction = () => true, onChange = () => {}, load = loadRouteShard }) {
   const tracker = new DealerRouteTracker();
-  const details = getNode("dealer-route-panel"), start = getNode("dealer-route-start"), stop = getNode("dealer-route-stop");
+  const panel = getNode("dealer-route-panel"), start = getNode("dealer-route-start"), stop = getNode("dealer-route-stop");
   let enabled = true, held = false, buffered = [], autoAttempted = false, progressed = false;
   function paint() {
     const lang = getLang(), t = dealerRouteCopy(lang);
-    getNode("dealer-route-title").textContent = t.title;
-    getNode("dealer-route-hint").textContent = t.hint;
-    start.textContent = t.start; stop.textContent = t.stop;
+    const frame = enabled ? getFrame() : null;
+    const starter = openingStarter(frame);
+    start.textContent = starter >= 0 ? (frame.turn === 0 ? t.startFirst : t.startSecond) : t.startShort;
+    start.title = starter >= 0 ? (frame.turn === 0 ? t.startFirstTitle : t.startSecondTitle) : t.start;
+    stop.textContent = t.stopShort;
+    stop.title = t.stop;
     start.disabled = !enabled || tracker.status === "loading";
+    start.hidden = tracker.status === "tracking";
     stop.disabled = tracker.status === "idle";
+    stop.hidden = tracker.status === "idle";
     const rec = current();
-    const text = rec ? (rec.confirmed ? t.confirmed : t.provisional) + actionText(rec.action,lang) +
+    const detail = rec ? (rec.confirmed ? t.confirmed : t.provisional) + actionText(rec.action,lang) +
       (rec.scores ? "\n"+t.result(...rec.scores) : "") : t[held ? "held" : tracker.status];
-    getNode("dealer-route-status").textContent = text;
+    let pillText = t.pillIdle;
+    let pillCls = "is-idle";
+    if (held) {
+      pillText = t.pillHeld;
+      pillCls = "is-loading";
+    } else if (tracker.status === "loading") {
+      pillText = t.pillLoading;
+      pillCls = "is-loading";
+    } else if (rec) {
+      pillText = rec.confirmed ? t.pillConfirmed : t.pillProvisional;
+      pillCls = rec.confirmed ? "is-locked" : "is-provisional";
+    } else if (tracker.status === "tracking") {
+      pillText = t.pillTracking;
+      pillCls = "is-provisional";
+    } else if (["nomatch", "conflict", "error"].includes(tracker.status)) {
+      pillText = t.pillFallback;
+      pillCls = "is-fallback";
+    }
+    const statusEl = getNode("dealer-route-status");
+    statusEl.textContent = pillText;
+    statusEl.title = detail ?? "";
+    statusEl.className = `pill pill-route ${pillCls}`;
   }
   function current() {
     const rec = enabled && !held ? tracker.recommendation() : null;
@@ -88,6 +114,6 @@ export function setupDealerRoutePanel({ getNode, getLang, getFrame, allowAction 
   stop.addEventListener("click", () => { autoAttempted = true; clearRoute(); onChange(); });
   paint();
   return {paint, reset, observe, current, loading: () => tracker.status === "loading", hold(){held=true;paint();}, setEnabled(value){
-    enabled=value; details.hidden=!value; if(value)details.open=true; clearRoute();
+    enabled=value; panel.hidden=!value; clearRoute();
   }};
 }

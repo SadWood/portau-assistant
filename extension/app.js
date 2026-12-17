@@ -1054,6 +1054,7 @@ function renderVisualBoard(args) {
     dealerFallback = false,
     bookAdvice = false,
     bookOutcome = null,
+    searching = false,
   } = args;
   if (!bannerTitle) {
     bannerBadge = bannerBadge ?? msg("hero.waiting");
@@ -1064,7 +1065,16 @@ function renderVisualBoard(args) {
   const hero = $("hero-card");
   if (!hero) return;
   const doc = hero.ownerDocument || document;
-  hero.className = `hero-card ${themeClassFor(topOption?.action, isLockedWin, themeOverride)}`;
+  if (searching && !topOption) {
+    if (!hero.classList?.contains?.("is-searching") && hero.style) {
+      const prevH = typeof hero.getBoundingClientRect === "function"
+        ? Math.round(hero.getBoundingClientRect().height) : 0;
+      if (prevH > 0) hero.style.minHeight = `${prevH}px`;
+    }
+  } else if (hero.style) {
+    hero.style.minHeight = "";
+  }
+  hero.className = `hero-card ${themeClassFor(topOption?.action, isLockedWin, themeOverride)}${searching && !topOption ? " is-searching" : ""}`;
 
   const warnEl = $("hero-warning");
   if (warning) {
@@ -1179,7 +1189,15 @@ function renderVisualBoard(args) {
     actionEl.textContent = resolve(bannerTitle, lang);
     immEl.classList.add("hidden");
     subEl.textContent = resolve(bannerDetail, lang);
-    winBox.classList.add("hidden");
+    if (searching) {
+      winBox.classList.remove("hidden");
+      $("hero-win-pct").textContent = "--%";
+      $("hero-win-pct").style.color = "";
+      $("hero-win-fill").style.width = "";
+      $("hero-win-fill").style.background = "";
+    } else {
+      winBox.classList.add("hidden");
+    }
     altsEl.classList.add("hidden");
   }
 
@@ -1496,7 +1514,8 @@ async function evaluateAndRender({
     const title = msg(dealerFallback ? "strategy.generalFallback" : "status.searching");
     setStatus(title);
     renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours",
-      lockedSlots: locked, bannerBadge: msg("banner.pending.badge"), bannerTitle: title });
+      lockedSlots: locked, bannerBadge: msg("banner.pending.badge"), bannerTitle: title,
+      bannerDetail: msg("hero.searchingDetail"), searching: true });
     options = await task;
   } catch (error) {
     if (pendingAdvice === request) showUnavailable(msg("status.error", { err: error.message }));
@@ -2301,7 +2320,6 @@ async function init() {
     },
     onChange: refreshDealerAdvice });
   dealerRoutes.setEnabled(strategyMode === "houseBook");
-  $("dealer-route-panel").addEventListener("toggle",syncPipWindowSize);
   onLangChange(dealerRoutes.paint);
   const strategyControl = $("strategy-mode");
   strategyControl.value = strategyMode;
