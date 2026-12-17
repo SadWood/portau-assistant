@@ -1915,7 +1915,7 @@ async function pollOnce() {
       correctedJokerSlot: outcome.correctedJokerSlot,
     });
     const activeMatchID = recorder.matchID;
-    dealerRoutes?.observe(reading, meta);
+    dealerRoutes?.observe(reading, meta, { auto: !outcome.warning });
     syncManualPickers(reading, meta, outcome.lockedSlots, manualOverrideActive);
 
     if (!reading.board.includes(".")) {
@@ -2231,6 +2231,10 @@ async function init() {
     window.speechSynthesis?.cancel();
     // Re-evaluate only a settled, valid frame; never force a turn on a stale one.
     const reading = acceptedRead, meta = acceptedMeta;
+    if (next === "houseBook" && !isPaused && !automaticInvalid && !manualOverrideActive &&
+        meta?.inGame && reading && !validateConservationIssue(reading)) {
+      dealerRoutes?.observe(reading, meta, { auto: true });
+    }
     if (!isPaused && !automaticInvalid && meta?.inGame && meta.turn === "ours" &&
         meta.ourScore != null && meta.theirScore != null && reading?.board.includes(".") &&
         canScoreReading(reading) && !reading.theirs.includes("?") && !validateConservationIssue(reading)) {

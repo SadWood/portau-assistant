@@ -820,8 +820,8 @@ export function applyStatic(root, lang = currentLang) {
 
 const dealerRouteLabels = {
   zh: {
-    title:"庄家牌谱", hint:"核对 0:0 开局、起始牌、双方手牌和先手方后确认。",
-    start:"确认当前开局", stop:"停止本局路线", idle:"等待确认开局。", loading:"正在读入本地牌谱…",
+    title:"庄家牌谱", hint:"识别完整的 0:0 开局后自动匹配；也可手动确认。",
+    start:"确认当前开局", stop:"停止本局路线", idle:"等待完整开局。", loading:"正在读入本地牌谱…",
     need:"需要完整的 0:0 开局和已知先手方。", nomatch:"未匹配到该开局。",
     conflict:"牌面与路线不符，已停止提示。", held:"牌面待核对，暂时隐藏提示。",
     error:"未能读入庄家牌谱。", tracking:"暂无一致可用的牌谱动作。",
@@ -829,8 +829,8 @@ const dealerRouteLabels = {
     result:(a,b)=>`模拟终局：${a}:${b}（${a===b?"平局":a<b?`输 ${b-a} 分`:"赢"}）`,
   },
   en: {
-    title:"Dealer book", hint:"Verify the 0:0 opening, starter, both hands and first turn, then confirm.",
-    start:"Confirm opening", stop:"Stop route", idle:"Waiting for opening confirmation.",loading:"Opening the local book…",
+    title:"Dealer book", hint:"Automatically matches a complete 0:0 opening. You can also confirm manually.",
+    start:"Confirm opening", stop:"Stop route", idle:"Waiting for a complete opening.",loading:"Opening the local book…",
     need:"Requires a complete 0:0 opening and a known first turn.",nomatch:"This opening was not found.",
     conflict:"The frame diverged from the route. Guidance stopped.",held:"Guidance is hidden while checking the frame.",
     error:"Could not load the dealer book.",tracking:"No single confirmed route action is available.",

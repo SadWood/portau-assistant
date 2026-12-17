@@ -27,6 +27,14 @@ export function takeFrame(reading, scores, turn) {
   return p;
 }
 
+// Only a full, scored opening with a known first turn can enter the book.
+export function openingStarter(p) {
+  if (!p || ![0, 1].includes(p.turn) || p.scores.some(x => x !== 0)) return -1;
+  const starter = p.board.findIndex(r => r >= 0);
+  return starter >= 0 && p.board[starter] === starter &&
+    p.board.filter(r => r >= 0).length === 1 ? starter : -1;
+}
+
 export function legalMoves(p) {
   if (p.finished) return [];
   const hand = p.hands[p.turn], results = [];
@@ -228,9 +236,8 @@ export class OpeningLab {
 
   async start(p, load) {
     this.reset();
-    const starter = p?.board.findIndex(r => r >= 0);
-    if (!(starter >= 0) || p.scores.some(x => x !== 0) ||
-        p.board.filter(r => r >= 0).length !== 1 || p.board[starter] !== starter) {
+    const starter = openingStarter(p);
+    if (starter < 0) {
       this.status = "need-opening"; return false;
     }
     this.status = "loading";

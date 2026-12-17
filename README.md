@@ -1,7 +1,7 @@
 # Portau Assistant
 
 
-Dealer mode uses a local opening book after you confirm the opening. Against the fixed model it covers 151,852 openings: 151,850 wins, one draw, one loss. The compact book reconstructs the card order locally from its model seeds, which are not shown in the UI. Guidance stops if the observed board diverges.
+Dealer mode uses a local opening book and automatically matches the opening once the full deal and first turn are recognized. You can also confirm it manually. Against the fixed model it covers 151,852 openings: 151,850 wins, one draw, one loss. The compact book reconstructs the card order locally from its model seeds, which are not shown in the UI. Guidance stops if the observed board diverges.
 
 **English** | [简体中文](README.zh-CN.md)
 

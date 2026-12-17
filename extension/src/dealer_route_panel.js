@@ -1,4 +1,5 @@
 import { DealerRouteTracker, decodeRouteShard, routeFrame } from "./dealer_routes.js";
+import { openingStarter } from "./opening_lab.js";
 import { actionText, dealerRouteCopy } from "./i18n.js";
 
 // Literal extension-local URLs keep every shipped network entry auditable.
@@ -28,7 +29,7 @@ export async function loadRouteShard(starter) {
 export function setupDealerRoutePanel({ getNode, getLang, getFrame, load = loadRouteShard }) {
   const tracker = new DealerRouteTracker();
   const details = getNode("dealer-route-panel"), start = getNode("dealer-route-start"), stop = getNode("dealer-route-stop");
-  let enabled = true, held = false, buffered = [];
+  let enabled = true, held = false, buffered = [], autoAttempted = false;
   function paint() {
     const lang = getLang(), t = dealerRouteCopy(lang);
     getNode("dealer-route-title").textContent = t.title;
@@ -41,22 +42,25 @@ export function setupDealerRoutePanel({ getNode, getLang, getFrame, load = loadR
       (rec.scores ? "\n"+t.result(...rec.scores) : "") : t[held && tracker.status === "tracking" ? "held":tracker.status];
     getNode("dealer-route-status").textContent = text;
   }
-  function reset() { tracker.reset(); buffered = []; held = false; paint(); }
-  function observe(reading,meta) {
+  function clearRoute() { tracker.reset(); buffered = []; held = false; paint(); }
+  function reset() { autoAttempted = false; clearRoute(); }
+  function observe(reading, meta, { auto = false } = {}) {
     if (!enabled) return;
     const p=routeFrame(reading,meta);
     if (!p) return;
+    if (auto && !autoAttempted && openingStarter(p) >= 0) return begin(p);
     held = false;
     if (tracker.status === "loading") {
-      if (buffered.length >= 16) { reset(); return; }
+      if (buffered.length >= 16) { clearRoute(); return; }
       buffered.push(p);
     } else tracker.observe(p);
     paint();
   }
-  start.addEventListener("click",async()=>{
-    if (!enabled) return;
-    reset();
-    const pending=tracker.start(getFrame(),load), ticket=tracker.ticket;
+  async function begin(p) {
+    if (!enabled || tracker.status === "loading") return;
+    if (openingStarter(p) >= 0) autoAttempted = true;
+    clearRoute();
+    const pending=tracker.start(p,load), ticket=tracker.ticket;
     paint();
     try {
       if (await pending && tracker.ticket === ticket) {
@@ -65,10 +69,11 @@ export function setupDealerRoutePanel({ getNode, getLang, getFrame, load = loadR
       }
     } catch { if (tracker.ticket === ticket) tracker.status="error"; }
     paint();
-  });
-  stop.addEventListener("click",reset);
+  }
+  start.addEventListener("click", () => begin(getFrame()));
+  stop.addEventListener("click", clearRoute);
   paint();
   return {paint, reset, observe, hold(){held=true;paint();}, setEnabled(value){
-    enabled=value; details.hidden=!value; if(value)details.open=true; reset();
+    enabled=value; details.hidden=!value; if(value)details.open=true; clearRoute();
   }};
 }
