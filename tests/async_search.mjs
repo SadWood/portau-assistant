@@ -45,7 +45,14 @@ try {
   const finished = { ...reading, board: reading.board.map(card => card === "." ? "Q" : card) };
   assert.deepEqual(await search.run(finished, 18, 26, []), []);
   assert.deepEqual(await search.run(reading, 99, 26, []), []);
-  assert.equal(replies, strategyCases.length + 2, "local fallback must not mask a broken worker");
+  const tc = strategyCases.find(c => c.name === "reg_02b_one_blank_exact_tie");
+  const pos = PortauPosition.read(tc.reading, tc.oursScore, tc.theirsScore, [], 4, 4);
+  const yielding = await search.run(tc.reading, tc.oursScore, tc.theirsScore, [], true);
+  assert.deepEqual(yielding, searchPortauV2(pos, 256, undefined, { yielding: true }));
+  assert.notDeepEqual(yielding[0].action, searchPortauV2(pos)[0].action);
+  assert.equal(yielding[0].scenarios[0].losses, yielding[0].scenarios[0].resolved);
+  assert.ok(yielding[0].scenarios[0].losses > 0);
+  assert.equal(replies, strategyCases.length + 3, "local fallback must not mask a broken worker");
   console.log("[PASS] module worker matches the original 256-trial search, finished and invalid positions");
 } finally {
   await thread?.terminate();

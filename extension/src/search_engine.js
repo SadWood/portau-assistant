@@ -449,35 +449,8 @@ export function scoreAwareRolloutAction(p) {
   return { kind: "tradeAll" };
 }
 
-export function houseAIRolloutAction(p) {
-  if (p.finished) return null;
-  const hand = p.hands[p.turn];
-  let best = null, bestPoints = -1, bestIndex = hand.length;
-  for (const act of p.placements(p.turn)) {
-    const points = p.immediate(act);
-    if (points < bestPoints) continue;
-    const index = hand.indexOf(act.kind === "reclaim" ? act.slot : act.card);
-    // Placements are in slot order, so keep the first equal-scoring slot for the same card.
-    if (points > bestPoints || index < bestIndex) {
-      best = act;
-      bestPoints = points;
-      bestIndex = index;
-    }
-  }
-
-  if (best) return best;
-  if (p.scores[p.turn] > 0 && p.tradesLeft[p.turn] > 0) {
-    for (let idx = 0; idx < 4; idx++) {
-      if ((p.locked & (1 << idx)) === 0) return { kind: "tradeOne", index: idx, card: p.hands[p.turn][idx] };
-    }
-  }
-  return { kind: "tradeAll" };
-}
-
 const LOCKED_WIN_SHARE = 0.995;
 const ZERO_WIN_SHARE = 0.0005;
-const ROLLOUT_MODELS = ["houseAI", "tactical"];
-const rolloutWeight = (model) => (model === "houseAI" ? 0.8 : 0.2);
 
 function actionClassPriority(action) {
   switch (action.kind) {
@@ -488,7 +461,7 @@ function actionClassPriority(action) {
   }
 }
 
-function finishPortauV2(start, initialDeck, action, opponentModel) {
+function finishPortauV2(start, initialDeck, action, yielding = false) {
   const rootSide = start.turn;
   const p = start.clone();
   const deck = initialDeck;
@@ -496,9 +469,7 @@ function finishPortauV2(start, initialDeck, action, opponentModel) {
   let plies = 1;
   for (let iter = 0; iter < 180; iter++) {
     if (p.finished) return { margin: p.scores[rootSide] - p.scores[1 - rootSide], plies };
-    const next = (p.turn === rootSide)
-      ? scoreAwareRolloutAction(p)
-      : (opponentModel === "houseAI" ? houseAIRolloutAction(p) : scoreAwareRolloutAction(p));
+    const next = yielding && p.turn === rootSide ? yieldRolloutAction(p) : scoreAwareRolloutAction(p);
     if (!next) return null;
     advancePortau(p, deck, next);
     plies++;
@@ -561,7 +532,7 @@ function firstDeadTrade(p) {
   return fallback;
 }
 
-function rolloutEndgameLeaf(p, rootSide, oppModel, reps = 16) {
+function rolloutEndgameLeaf(p, rootSide, reps = 16) {
   if (p.finished) {
     const m = p.scores[rootSide] - p.scores[1 - rootSide];
     return { win: m > 0 ? 1 : m === 0 ? 0.5 : 0, margin: m, plies: 0 };
@@ -576,9 +547,7 @@ function rolloutEndgameLeaf(p, rootSide, oppModel, reps = 16) {
     const np = p.clone();
     let st = 0;
     while (!np.finished && st < 80) {
-      const next = (np.turn === rootSide)
-        ? scoreAwareRolloutAction(np)
-        : (oppModel === "houseAI" ? houseAIRolloutAction(np) : scoreAwareRolloutAction(np));
+      const next = scoreAwareRolloutAction(np);
       if (!next) break;
       advancePortau(np, deck, next);
       st++;
@@ -605,12 +574,12 @@ function canonHandKey(board, hand, locked) {
   return u.join(",") + "/" + l.join(",");
 }
 
-function expectimaxValue(p, counts, total, rootSide, oppModel, depthLeft, tradeBudget, reclaimBudget, memo) {
+function expectimaxValue(p, counts, total, rootSide, depthLeft, tradeBudget, reclaimBudget, memo) {
   if (p.finished) {
     const m = p.scores[rootSide] - p.scores[1 - rootSide];
     return { win: m > 0 ? 1 : m === 0 ? 0.5 : 0, margin: m, plies: 0 };
   }
-  if (depthLeft <= 0) return rolloutEndgameLeaf(p, rootSide, oppModel, 16);
+  if (depthLeft <= 0) return rolloutEndgameLeaf(p, rootSide, 16);
   const side = p.turn;
   const isMax = side === rootSide;
   const key = `${side}|${p.scores[0]},${p.scores[1]}|${p.tradesLeft[side]}|${p.board.join(".")}|${canonHandKey(p.board, p.hands[0], side === 0 ? p.locked : 0)}|${canonHandKey(p.board, p.hands[1], side === 1 ? p.locked : 0)}|${depthLeft}|${tradeBudget}|${reclaimBudget}`;
@@ -619,25 +588,20 @@ function expectimaxValue(p, counts, total, rootSide, oppModel, depthLeft, tradeB
 
   const blanks = countBlanks(p.board);
   let acts = [];
-  if (!isMax && oppModel === "houseAI") {
-    const ha = houseAIRolloutAction(p);
-    if (ha) acts.push(ha);
-  } else {
-    const pls = p.placements(side);
-    acts = reclaimBudget > 0 ? pls : pls.filter((a) => a.kind !== "reclaim");
-    if (acts.length === 0) {
-      const tr = firstDeadTrade(p);
-      if (tr && (tradeBudget > 0 || blanks === 1)) acts.push(tr);
-      if (p.locked === 0 || !tr) acts.push({ kind: "tradeAll" });
-    } else if (tradeBudget > 0 && blanks <= 2) {
-      const tr = firstDeadTrade(p);
-      if (tr) acts.push(tr);
-    }
+  const pls = p.placements(side);
+  acts = reclaimBudget > 0 ? pls : pls.filter((a) => a.kind !== "reclaim");
+  if (acts.length === 0) {
+    const tr = firstDeadTrade(p);
+    if (tr && (tradeBudget > 0 || blanks === 1)) acts.push(tr);
+    if (p.locked === 0 || !tr) acts.push({ kind: "tradeAll" });
+  } else if (tradeBudget > 0 && blanks <= 2) {
+    const tr = firstDeadTrade(p);
+    if (tr) acts.push(tr);
   }
 
   let best = null;
   for (const act of acts) {
-    const val = evalEndgameAction(p, counts, total, act, rootSide, oppModel, depthLeft, tradeBudget, reclaimBudget, memo);
+    const val = evalEndgameAction(p, counts, total, act, rootSide, depthLeft, tradeBudget, reclaimBudget, memo);
     if (!best) { best = val; continue; }
     if (isMax) {
       if (val.win > best.win + 1e-9 || (Math.abs(val.win - best.win) <= 1e-9 && (val.margin > best.margin + 1e-9 || (Math.abs(val.margin - best.margin) <= 1e-9 && val.plies < best.plies)))) {
@@ -649,12 +613,12 @@ function expectimaxValue(p, counts, total, rootSide, oppModel, depthLeft, tradeB
       }
     }
   }
-  const res = best ?? rolloutEndgameLeaf(p, rootSide, oppModel, 16);
+  const res = best ?? rolloutEndgameLeaf(p, rootSide, 16);
   memo.set(key, res);
   return res;
 }
 
-function evalEndgameAction(p, counts, total, act, rootSide, oppModel, depthLeft, tradeBudget, reclaimBudget, memo) {
+function evalEndgameAction(p, counts, total, act, rootSide, depthLeft, tradeBudget, reclaimBudget, memo) {
   const side = p.turn;
   if (act.kind === "play") {
     const np = p.clone();
@@ -672,12 +636,12 @@ function evalEndgameAction(p, counts, total, act, rootSide, oppModel, depthLeft,
     const nextB = countBlanks(np.board);
     const nextTB = nextB <= 1 ? 4 : 1;
     const buckets = endgameDrawBuckets(np.board, counts, total);
-    if (!buckets.length) return rolloutEndgameLeaf(np, rootSide, oppModel, 16);
+    if (!buckets.length) return rolloutEndgameLeaf(np, rootSide, 16);
     let wSum = 0, mSum = 0, pSum = 0;
     for (const b of buckets) {
       np.hands[side][idx] = b.card;
       counts[b.card]--;
-      const sub = expectimaxValue(np, counts, total - 1, rootSide, oppModel, depthLeft - 1, nextTB, reclaimBudget, memo);
+      const sub = expectimaxValue(np, counts, total - 1, rootSide, depthLeft - 1, nextTB, reclaimBudget, memo);
       counts[b.card]++;
       wSum += b.prob * sub.win;
       mSum += b.prob * sub.margin;
@@ -693,7 +657,7 @@ function evalEndgameAction(p, counts, total, act, rootSide, oppModel, depthLeft,
     np.turn = 1 - side;
     np.locked = 0;
     np.tradesLeft = [4, 4];
-    const sub = expectimaxValue(np, counts, total, rootSide, oppModel, depthLeft - 1, tradeBudget, Math.max(0, reclaimBudget - 1), memo);
+    const sub = expectimaxValue(np, counts, total, rootSide, depthLeft - 1, tradeBudget, Math.max(0, reclaimBudget - 1), memo);
     return { win: sub.win, margin: sub.margin, plies: sub.plies + 1 };
   }
   if (act.kind === "tradeOne") {
@@ -702,12 +666,12 @@ function evalEndgameAction(p, counts, total, act, rootSide, oppModel, depthLeft,
     np.tradesLeft[side]--;
     np.locked |= 1 << act.index;
     const buckets = endgameDrawBuckets(np.board, counts, total);
-    if (!buckets.length) return rolloutEndgameLeaf(np, rootSide, oppModel, 16);
+    if (!buckets.length) return rolloutEndgameLeaf(np, rootSide, 16);
     let wSum = 0, mSum = 0, pSum = 0;
     for (const b of buckets) {
       np.hands[side][act.index] = b.card;
       counts[b.card]--;
-      const sub = expectimaxValue(np, counts, total - 1, rootSide, oppModel, depthLeft - 1, Math.max(0, tradeBudget - 1), reclaimBudget, memo);
+      const sub = expectimaxValue(np, counts, total - 1, rootSide, depthLeft - 1, Math.max(0, tradeBudget - 1), reclaimBudget, memo);
       counts[b.card]++;
       wSum += b.prob * sub.win;
       mSum += b.prob * sub.margin;
@@ -726,9 +690,7 @@ function evalEndgameAction(p, counts, total, act, rootSide, oppModel, depthLeft,
     advancePortau(sp, deck, act);
     let st = 1;
     while (!sp.finished && st < 80) {
-      const next = (sp.turn === rootSide)
-        ? scoreAwareRolloutAction(sp)
-        : (oppModel === "houseAI" ? houseAIRolloutAction(sp) : scoreAwareRolloutAction(sp));
+      const next = scoreAwareRolloutAction(sp);
       if (!next) break;
       advancePortau(sp, deck, next);
       st++;
@@ -785,27 +747,23 @@ function searchEndgameExpectimax(start) {
   if (!actions.length) return [];
 
   const blanks = countBlanks(start.board);
-  const houseDepth = blanks === 1 ? 10 : 8;
-  const houseTB = blanks === 1 ? 3 : 2;
   const tactDepth = blanks === 1 ? 10 : 7;
   const tactTB = blanks === 1 ? 3 : 1;
 
-  // These caches are local to one starting hand and one blank. The house only trades
-  // when blocked, so a draw cannot introduce a choice between two reclaimable cards.
-  const memoH = new Map(), memoT = new Map();
+  // Share tactical results among root actions with the same draw state.
+  const memoT = new Map();
   let deadTradeResult = null;
   const evaluated = [];
 
   for (let index = 0; index < actions.length; index++) {
     const action = actions[index];
-    let resH, resT;
+    let resT;
     if (action.kind === "tradeOne" && isDeadCard(start.board, action.card) && deadTradeResult) {
-      [resH, resT] = deadTradeResult;
+      resT = deadTradeResult;
     } else {
-      resH = evalEndgameAction(start, dc.counts.slice(), dc.total, action, start.turn, "houseAI", houseDepth, houseTB, 2, memoH);
-      resT = evalEndgameAction(start, dc.counts.slice(), dc.total, action, start.turn, "tactical", tactDepth, tactTB, 2, memoT);
+      resT = evalEndgameAction(start, dc.counts.slice(), dc.total, action, start.turn, tactDepth, tactTB, 2, memoT);
       if (action.kind === "tradeOne" && isDeadCard(start.board, action.card)) {
-        deadTradeResult = [resH, resT];
+        deadTradeResult = resT;
       }
     }
     const makeStat = (model, ev) => {
@@ -822,10 +780,10 @@ function searchEndgameExpectimax(start) {
         meanPlies: ev.plies,
       };
     };
-    const scenarios = [makeStat("houseAI", resH), makeStat("tactical", resT)];
-    const meanWinShare = 0.8 * resH.win + 0.2 * resT.win;
-    const meanMargin = 0.8 * resH.margin + 0.2 * resT.margin;
-    const meanPlies = 0.8 * resH.plies + 0.2 * resT.plies;
+    const scenarios = [makeStat("tactical", resT)];
+    const meanWinShare = resT.win;
+    const meanMargin = resT.margin;
+    const meanPlies = resT.plies;
     evaluated.push({
       index,
       option: {
@@ -833,7 +791,7 @@ function searchEndgameExpectimax(start) {
         label: formatActionLabel(action),
         immediatePoints: start.immediate(action),
         scenarios,
-        totalResolved: 2000,
+        totalResolved: 1000,
         unresolvedTrials: 0,
         meanWinShare,
         meanMargin,
@@ -855,49 +813,66 @@ function sampledScenario(model, wins, ties, losses, unresolved, marginSum, plies
   };
 }
 
-function sampledOption(start, index, action, scenarios) {
-  let weight = 0, wins = 0, margin = 0, plies = 0;
-  let totalResolved = 0, unresolvedTrials = 0;
-  for (const s of scenarios) {
-    totalResolved += s.resolved;
-    unresolvedTrials += s.unresolved;
-    if (s.resolved === 0) continue;
-    const w = rolloutWeight(s.model);
-    weight += w;
-    wins += s.winShare * w;
-    margin += s.meanMargin * w;
-    plies += s.meanPlies * w;
-  }
-  if (weight === 0) return null;
+function sampledOption(start, index, action, scenario) {
+  if (scenario.resolved === 0) return null;
   return {
     index,
     option: {
       action,
       label: formatActionLabel(action),
       immediatePoints: start.immediate(action),
-      scenarios,
-      totalResolved,
-      unresolvedTrials,
-      meanWinShare: wins / weight,
-      meanMargin: margin / weight,
-      meanPlies: plies / weight,
+      scenarios: [scenario],
+      totalResolved: scenario.resolved,
+      unresolvedTrials: scenario.unresolved,
+      meanWinShare: scenario.winShare,
+      meanMargin: scenario.meanMargin,
+      meanPlies: scenario.meanPlies,
       isExact: false,
     },
   };
 }
 
-export function searchPortauV2(start, trials = 256, seed = 0x504f52544155n) {
+function yieldRolloutAction(p) {
+  const side = p.turn, placements = p.placements(side), opp = 1 - side;
+  let best, bestValue = -Infinity;
+  const margin = p.scores[side] - p.scores[opp], n = countBlanks(p.board);
+  for (const act of placements) {
+    if (act.kind !== "play") continue;
+    const points = p.immediate(act);
+    if (n === 1 && margin + points < 0) return act;
+    const prev = p.board[act.slot];
+    p.board[act.slot] = act.card;
+    const reply = bestOpponentReply(p, opp, n - 1);
+    p.board[act.slot] = prev;
+    const value = -points * 3 + reply.maxPlayPts * 2 + (act.card === JOKER_RANK ? 1 : 0);
+    if (value > bestValue) { best = act; bestValue = value; }
+  }
+  // Spending a legal swap can give up a lead. Prefer a clean finish when
+  // already behind; never recommend an illegal pass or abandoning the game.
+  if (margin >= 0 || (n === 1 && best && margin + p.immediate(best) >= 0)) {
+    const trade = p.actions().find(a => a.kind === "tradeOne" &&
+      (a.card === JOKER_RANK || p.board[a.card] === EMPTY_SLOT));
+    if (trade) return trade;
+    if (n === 1) {
+      const another = p.actions().find(a => a.kind === "tradeOne");
+      if (another) return another;
+    }
+  }
+  return best ?? placements[0] ?? p.actions()[0] ?? { kind: "tradeAll" };
+}
+
+export function searchPortauV2(start, trials = 256, seed = 0x504f52544155n, { yielding = false } = {}) {
   if (!start || start.finished) return [];
   const jokers = 4;
   const initialDeck = PortauDeck.create(start, jokers, seed);
   if (!initialDeck) return [];
   const actions = start.actions();
   if (actions.length === 0) return [];
-  if (countBlanks(start.board) === 1) {
+  if (!yielding && countBlanks(start.board) === 1) {
     return searchEndgameExpectimax(start);
   }
 
-  const count = Math.min(Math.max(trials, 16), 512);
+  const count = Math.min(Math.max(trials, 16), yielding ? 128 : 512);
   const seedGen = new PortauRNG(seed);
   const trialSeeds = new Array(count);
   for (let i = 0; i < count; i++) trialSeeds[i] = seedGen.next();
@@ -905,34 +880,40 @@ export function searchPortauV2(start, trials = 256, seed = 0x504f52544155n) {
   const evaluated = [];
   for (let index = 0; index < actions.length; index++) {
     const action = actions[index];
-    const scenarios = [];
-    for (const oppModel of ROLLOUT_MODELS) {
-      let wins = 0, ties = 0, losses = 0, unresolved = 0, marginSum = 0, pliesSum = 0;
-      for (const sampleSeed of trialSeeds) {
-        const deck = initialDeck.fork(sampleSeed);
-        const res = finishPortauV2(start, deck, action, oppModel);
-        if (!res) { unresolved++; continue; }
-        marginSum += res.margin;
-        pliesSum += res.plies;
-        if (res.margin > 0) wins++;
-        else if (res.margin === 0) ties++;
-        else losses++;
-      }
-      scenarios.push(sampledScenario(oppModel, wins, ties, losses, unresolved, marginSum, pliesSum));
+    let wins = 0, ties = 0, losses = 0, unresolved = 0, marginSum = 0, pliesSum = 0;
+    for (const sampleSeed of trialSeeds) {
+      const deck = initialDeck.fork(sampleSeed);
+      const res = finishPortauV2(start, deck, action, yielding);
+      if (!res) { unresolved++; continue; }
+      marginSum += res.margin;
+      pliesSum += res.plies;
+      if (res.margin > 0) wins++;
+      else if (res.margin === 0) ties++;
+      else losses++;
     }
-    const entry = sampledOption(start, index, action, scenarios);
+    const entry = sampledOption(start, index, action, sampledScenario("tactical", wins, ties, losses, unresolved, marginSum, pliesSum));
     if (entry) evaluated.push(entry);
   }
 
-  return rankSearchOptions(evaluated);
+  if (!yielding) return rankSearchOptions(evaluated);
+  return evaluated.sort((a, b) => {
+    const x = a.option, y = b.option;
+    // Losses, not (1 - win share), are the explicit objective.
+    // Count unresolved trials conservatively so a loop is not a "success".
+    return y.scenarios[0].losses - x.scenarios[0].losses ||
+      x.meanWinShare - y.meanWinShare ||
+      x.meanPlies - y.meanPlies ||
+      x.meanMargin - y.meanMargin ||
+      a.index - b.index;
+  }).map(x => x.option);
 }
 
-export function searchReadingV2(reading, oursScore, theirsScore, lockedIndices = [], oursTradesLeft = null, theirsTradesLeft = 4, trials = 256) {
+export function searchReadingV2(reading, oursScore, theirsScore, lockedIndices = [], oursTradesLeft = null, theirsTradesLeft = 4, trials = 256, options = {}) {
   const lockedArr = Array.isArray(lockedIndices) ? lockedIndices : [...lockedIndices];
   const left = oursTradesLeft ?? Math.max(0, 4 - lockedArr.length);
   const pos = PortauPosition.read(reading, oursScore, theirsScore, lockedArr, left, theirsTradesLeft);
   if (!pos || pos.finished) return [];
-  return searchPortauV2(pos, trials);
+  return searchPortauV2(pos, trials, 0x504f52544155n, options);
 }
 
 /** Returns true when the top two search options are close in win share and the top option is not a locked-in play win or zero-win loss. */

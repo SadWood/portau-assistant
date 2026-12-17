@@ -1,3 +1,5 @@
+import { setupDealerRoutePanel } from "./src/dealer_route_panel.js";
+import { routeFrame } from "./src/dealer_routes.js";
 import { RANKS } from "./src/geometry.js";
 import { loadFloat16Model } from "./src/cnn.js";
 import { createSearch } from "./src/async_search.js";
@@ -52,6 +54,8 @@ const $ = (id) =>
 let models = null;
 const search = createSearch();
 let pendingAdvice = null;
+let strategyMode = "houseBook";
+let dealerRoutes;
 
 function cancelSearch() {
   pendingAdvice = null;
@@ -86,6 +90,7 @@ function invalidateSamples() {
 // Withdrawing an obsolete tip is not a new match or an accepted reading.
 // Preserve both the last committed position and the samples collected so far.
 function withdrawAdvice() {
+  dealerRoutes?.hold();
   cancelSearch();
   nextRecheck = performance.now() + 600;
   latchedAdvice = null;
@@ -117,6 +122,7 @@ function updateDiagnostics() {
 }
 
 function showUnavailable(spec) {
+  dealerRoutes?.hold();
   invalidateSamples();
   automaticInvalid = true;
   latchedAdvice = null;
@@ -362,7 +368,7 @@ function addsLocks(locks, meta) {
 }
 
 function maybeSpeakPrompt(voicePrompt, sig, force = false) {
-  if (!voicePrompt) return;
+  if (strategyMode === "yield" || !voicePrompt) return;
   const chk = $("chk-voice");
   if (!chk || !chk.checked) return;
   if (!force && sig === lastSpokenSig) return;
@@ -734,6 +740,8 @@ function countOther20Cards(reading, excludeZone, excludeIdx) {
 
 /** `editSummary` is a spec describing what the player just changed (shown at the start of the status bar). */
 function commitInteractiveEdit(editSummary, nextLocked = null, editedSlot = null) {
+  const observedTurn = acceptedMeta?.turn;
+  dealerRoutes?.hold();
   const reading = ensureEditableReading();
   lastReading = reading;
   manualOverrideActive = true;
@@ -792,10 +800,11 @@ function commitInteractiveEdit(editSummary, nextLocked = null, editedSlot = null
     return;
   }
 
-  const meta = { inGame: true, ourScore, theirScore, turn: "ours" };
+  const meta = { inGame: true, ourScore, theirScore, turn: strategyMode === "houseBook" ? observedTurn ?? "unknown" : "ours" };
   stateMachine.correct(reading, meta, locked, editedSlot);
   acceptedRead = reading;
   acceptedMeta = meta;
+  dealerRoutes?.observe(reading, meta);
   if (ourScore === null || theirScore === null) {
     latchedAdvice = null;
     setStatus(msg("status.editNeedScores", { edit: editSummary }));
@@ -1023,6 +1032,7 @@ function renderVisualBoard(args) {
     bannerDetail = null,
     warning = null,
     themeOverride = null,
+    yieldToPlayer = false,
   } = args;
   if (!bannerTitle) {
     bannerBadge = bannerBadge ?? msg("hero.waiting");
@@ -1084,7 +1094,7 @@ function renderVisualBoard(args) {
 
   if (topOption) {
     const act = topOption.action;
-    badgeEl.textContent = tr(act.kind === "play" && isLockedWin ? "hero.badge.lockedWin" : `hero.badge.${act.kind}`);
+    badgeEl.textContent = yieldToPlayer ? tr("hero.yieldBadge") : tr(act.kind === "play" && isLockedWin ? "hero.badge.lockedWin" : `hero.badge.${act.kind}`);
     const reasonLabel = reasonKey ? reasonText(reasonKey, lang) : "";
     if (reasonLabel) {
       reasonEl.textContent = reasonLabel;
@@ -1104,9 +1114,9 @@ function renderVisualBoard(args) {
 
     const pct = Math.round(topOption.meanWinShare * 100);
     const marginStr = `${topOption.meanMargin >= 0 ? "+" : ""}${topOption.meanMargin.toFixed(1)}`;
-    subEl.textContent = tr("hero.sub", { margin: marginStr });
+    subEl.textContent = yieldToPlayer ? tr("hero.yieldDetail") : tr("hero.sub", { margin: marginStr });
 
-    winBox.classList.remove("hidden");
+    winBox.classList.toggle("hidden", yieldToPlayer);
     const c = winColor(pct);
     $("hero-win-pct").textContent = `${pct}%`;
     $("hero-win-pct").style.color = c;
@@ -1405,6 +1415,15 @@ async function evaluateAndRender({
   statusPrefix = null,
 }) {
   locked = new Set(locked);
+  if (strategyMode === "houseBook") {
+    cancelSearch();
+    latchedAdvice = null;
+    const title = msg("strategy.bookMode");
+    setStatus(title);
+    renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours", lockedSlots: locked, bannerTitle: title });
+    return;
+  }
+  const yieldToPlayer = strategyMode === "yield";
   const request = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked };
   pendingAdvice = request;
   latchedAdvice = null;
@@ -1413,7 +1432,7 @@ async function evaluateAndRender({
   const pos = PortauPosition.read(reading, ours, theirs, lockedArr, left, 4);
   let options;
   try {
-    const task = search.run(reading, ours, theirs, lockedArr);
+    const task = search.run(reading, ours, theirs, lockedArr, yieldToPlayer);
     // A confirmed board can be displayed before its recommendation is ready.
     const title = msg("status.searching");
     setStatus(title);
@@ -1442,13 +1461,13 @@ async function evaluateAndRender({
   }
 
   const top = options[0];
-  const isLockedWin = top.meanWinShare >= 0.999 && top.action.kind === "play";
+  const isLockedWin = !yieldToPlayer && top.meanWinShare >= 0.999 && top.action.kind === "play";
   const topPct = Math.round(top.meanWinShare * 100);
-  const { reasonKey, isCloseTie } = explainSearchRecommendation(pos, options);
-  const voicePrompt = voiceText(top.action, reading.ours, locked, getLang());
-  const alternatives = visibleAlternativeOptions(options);
+  const { reasonKey, isCloseTie } = yieldToPlayer ? { reasonKey: "", isCloseTie: false } : explainSearchRecommendation(pos, options);
+  const voicePrompt = yieldToPlayer ? null : voiceText(top.action, reading.ours, locked, getLang());
+  const alternatives = yieldToPlayer ? [] : visibleAlternativeOptions(options);
 
-  if (stepIndex !== null) {
+  if (stepIndex !== null && !yieldToPlayer) {
     recorder.attachAdvice(
       {
         searchAction: top.label,
@@ -1474,12 +1493,14 @@ async function evaluateAndRender({
     reasonKey,
     isCloseTie,
     warning,
+    yieldToPlayer,
   };
 
   setStatus((lang) => {
     const head = [tr("status.score", { ours, theirs }, lang), statusPrefix ? resolve(statusPrefix, lang) : null]
       .filter(Boolean)
       .join(" · ");
+    if (yieldToPlayer) return `${head} · ${tr("hero.yieldBadge", {}, lang)}`;
     const reason = reasonKey ? ` [${reasonText(reasonKey, lang)}]` : "";
     const tie = isCloseTie ? tr("status.tieNote", {}, lang) : "";
     return `${head} · ${tr("status.best", { action: actionText(top.action, lang) }, lang)}${reason}${tie}`;
@@ -1497,6 +1518,7 @@ async function evaluateAndRender({
     reasonKey,
     isCloseTie,
     warning,
+    yieldToPlayer,
   });
 
   const voiceSig = `${reading.board.join(",")}|${reading.ours.join(",")}|${ours}:${theirs}|${lockedArr.join(",")}|${voicePrompt}`;
@@ -1871,6 +1893,7 @@ async function pollOnce() {
     acceptedMeta = meta;
     lastReading = reading;
     if (recorder.startsTrajectory(reading, outcome.isNewMatch)) {
+      dealerRoutes?.reset();
       latchedAdvice = null;
       lastSpokenSig = null;
       // The old report is already snapshotted. Don't stall a new deal on storage.
@@ -1892,6 +1915,7 @@ async function pollOnce() {
       correctedJokerSlot: outcome.correctedJokerSlot,
     });
     const activeMatchID = recorder.matchID;
+    dealerRoutes?.observe(reading, meta);
     syncManualPickers(reading, meta, outcome.lockedSlots, manualOverrideActive);
 
     if (!reading.board.includes(".")) {
@@ -1989,6 +2013,7 @@ async function pollOnce() {
 }
 
 function stopCapture() {
+  dealerRoutes?.reset();
   void flushInterruptedMatch();
   clearPollLoop();
   invalidateSamples();
@@ -2171,6 +2196,7 @@ async function init() {
   $("btn-share").addEventListener("click", startCapture);
   $("btn-toggle").addEventListener("click", () => {
     isPaused = !isPaused;
+    if (isPaused) dealerRoutes?.hold();
     invalidateSamples();
     automaticInvalid = true;
     bindText("btn-toggle", isPaused ? "btn.resume" : "btn.pause");
@@ -2187,11 +2213,38 @@ async function init() {
   $("btn-stage-compact").addEventListener("click", () => setCompactMode(!isCompactMode));
   $("btn-bind-dir")?.addEventListener("click", bindLocalDirectory);
 
+  dealerRoutes = setupDealerRoutePanel({ getNode: $, getLang,
+    getFrame: () => automaticInvalid && !manualOverrideActive ? null : routeFrame(acceptedRead, acceptedMeta) });
+  dealerRoutes.setEnabled(strategyMode === "houseBook");
+  $("dealer-route-panel").addEventListener("toggle",syncPipWindowSize);
+  onLangChange(dealerRoutes.paint);
+  const strategyControl = $("strategy-mode");
+  strategyControl.value = strategyMode;
+  strategyControl.addEventListener("change", (ev) => {
+    const next = ev.target.value;
+    if (!["houseBook", "player", "yield"].includes(next) || strategyMode === next) return;
+    strategyMode = next;
+    dealerRoutes?.setEnabled(next === "houseBook");
+    cancelSearch();
+    latchedAdvice = null;
+    lastSpokenSig = null;
+    window.speechSynthesis?.cancel();
+    // Re-evaluate only a settled, valid frame; never force a turn on a stale one.
+    const reading = acceptedRead, meta = acceptedMeta;
+    if (!isPaused && !automaticInvalid && meta?.inGame && meta.turn === "ours" &&
+        meta.ourScore != null && meta.theirScore != null && reading?.board.includes(".") &&
+        canScoreReading(reading) && !reading.theirs.includes("?") && !validateConservationIssue(reading)) {
+      void evaluateAndRender({ reading, ours: meta.ourScore, theirs: meta.theirScore, locked: getActiveLockedSet() });
+    } else if (lastBoardArgs?.topOption) {
+      renderVisualBoard({ reading, ourScore: meta?.ourScore, theirScore: meta?.theirScore, turn: meta?.turn });
+    }
+  });
+
   $("chk-voice")?.addEventListener("change", (ev) => {
     if (!ev.target.checked) {
       lastSpokenSig = null;
       try { window.speechSynthesis?.cancel(); } catch {}
-    } else if (latchedAdvice?.topOption) {
+    } else if (strategyMode !== "yield" && latchedAdvice?.topOption && !latchedAdvice.yieldToPlayer) {
       const prompt = voiceText(latchedAdvice.topOption.action, latchedAdvice.ours, latchedAdvice.lockedSlots, getLang());
       maybeSpeakPrompt(prompt, `manual-voice-${Date.now()}`, true);
     }

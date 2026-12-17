@@ -32,6 +32,11 @@ const ZH = {
   "btn.bindDirBound": "已绑：{name}",
   "btn.bindDirBoundTitle": "复盘会同步写入「{name}」（点击可更换）",
   "sw.voice": "语音播报",
+  "sw.yield": "好友 · 尽量输",
+  "strategy.label": "手动选择对局策略",
+  "strategy.houseBook": "庄家 · 牌谱",
+  "strategy.player": "玩家 · 通用策略",
+  "strategy.bookMode": "庄家牌谱模式，请查看牌谱建议。",
   "sw.voiceTitle": "用本机语音播报新建议。没有当前语言的本机语音时保持静音。",
   "sw.autorecord": "自动记局",
   "sw.diagnostics": "识别诊断",
@@ -53,6 +58,8 @@ const ZH = {
   "hero.tie": "两手均可",
   "hero.points": "{n} 分",
   "hero.sub": "预计最终分差 {margin} 分",
+  "hero.yieldBadge": "好友让分 · 尽量输",
+  "hero.yieldDetail": "尽量让对方赢，正常打完。无法保证输局。",
   "hero.badge.play": "主推 · 出牌",
   "hero.badge.lockedWin": "收官争胜 · 出牌",
   "hero.badge.reclaim": "主推 · 收鬼",
@@ -337,6 +344,11 @@ const EN = {
   "btn.bindDirBound": "Linked: {name}",
   "btn.bindDirBoundTitle": "Reviews are also saved to \"{name}\" (click to change)",
   "sw.voice": "Voice",
+  "sw.yield": "Friendly practice · Try to lose",
+  "strategy.label": "Choose the match strategy manually",
+  "strategy.houseBook": "Dealer · Opening book",
+  "strategy.player": "Player · General strategy",
+  "strategy.bookMode": "Dealer book mode. Look for the book’s advice.",
   "sw.voiceTitle": "Read new tips aloud using an on-device voice. Silent if your language has no on-device voice.",
   "sw.autorecord": "Auto-record",
   "sw.diagnostics": "Diagnostics",
@@ -358,6 +370,8 @@ const EN = {
   "hero.tie": "Close Call",
   "hero.points": "{n} pts",
   "hero.sub": "Estimated final score difference: {margin} pts",
+  "hero.yieldBadge": "Friendly practice · Try to lose",
+  "hero.yieldDetail": "Try to let the other player win and finish the match normally. Losing is not guaranteed.",
   "hero.badge.play": "Best · Play",
   "hero.badge.lockedWin": "Go for the win · Play",
   "hero.badge.reclaim": "Best · Take Joker",
@@ -803,3 +817,25 @@ export function applyStatic(root, lang = currentLang) {
   for (const el of root.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", t(el.dataset.i18nAria, params(el), lang));
   for (const el of root.querySelectorAll("[data-i18n-placeholder]")) el.setAttribute("placeholder", t(el.dataset.i18nPlaceholder, params(el), lang));
 }
+
+const dealerRouteLabels = {
+  zh: {
+    title:"庄家牌谱", hint:"核对 0:0 开局、起始牌、双方手牌和先手方后确认。",
+    start:"确认当前开局", stop:"停止本局路线", idle:"等待确认开局。", loading:"正在读入本地牌谱…",
+    need:"需要完整的 0:0 开局和已知先手方。", nomatch:"未匹配到该开局。",
+    conflict:"牌面与路线不符，已停止提示。", held:"牌面待核对，暂时隐藏提示。",
+    error:"未能读入庄家牌谱。", tracking:"暂无一致可用的牌谱动作。",
+    confirmed:"建议：", provisional:"暂定建议：",
+    result:(a,b)=>`模拟终局：${a}:${b}（${a===b?"平局":a<b?`输 ${b-a} 分`:"赢"}）`,
+  },
+  en: {
+    title:"Dealer book", hint:"Verify the 0:0 opening, starter, both hands and first turn, then confirm.",
+    start:"Confirm opening", stop:"Stop route", idle:"Waiting for opening confirmation.",loading:"Opening the local book…",
+    need:"Requires a complete 0:0 opening and a known first turn.",nomatch:"This opening was not found.",
+    conflict:"The frame diverged from the route. Guidance stopped.",held:"Guidance is hidden while checking the frame.",
+    error:"Could not load the dealer book.",tracking:"No single confirmed route action is available.",
+    confirmed:"Suggestion: ",provisional:"Provisional suggestion: ",
+    result:(a,b)=>`Simulated result: ${a}:${b} (${a===b?"draw":a<b?`loss by ${b-a}`:"win"})`,
+  }
+};
+export const dealerRouteCopy = lang => dealerRouteLabels[lang === "zh-CN" ? "zh" : "en"];

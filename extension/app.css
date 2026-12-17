@@ -1024,3 +1024,6 @@ body.is-pip.compact-pip {
   font-weight: 700;
   color: #67e8f9;
 }
+
+#dealer-route-panel { margin: .4rem 0; padding: .5rem .7rem; border: 1px solid #7776; border-radius: .4rem; }
+#dealer-route-hint, #dealer-route-status { margin: .35rem 0; white-space: pre-line; font-size: .85rem; }

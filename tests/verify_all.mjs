@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { PATCH_FLOATS, cardPatchChanged, detectViewport } from "../extension/src/geometry.js";
 import { loadFloat16Model } from "../extension/src/cnn.js";
-import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot, fuseDetailedReadings } from "../extension/src/recognizer.js";
+import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot, fuseDetailedReadings, hasJackCorners } from "../extension/src/recognizer.js";
 import {
   MatchStateMachine,
   validateConservation,
@@ -23,7 +23,6 @@ import {
   searchPortauV2,
   searchReadingV2,
   scoreAwareRolloutAction,
-  houseAIRolloutAction,
   PortauPosition,
   isCloseTieRecommendation,
   explainSearchRecommendation,
@@ -160,7 +159,7 @@ function testSearchV2Parity() {
   assert.equal(scoreAwareRolloutAction(pos2Loss).kind, "reclaim");
   const opts2Loss = searchPortauV2(pos2Loss, 256);
   assert.equal(opts2Loss[0].isExact, true);
-  assert.ok(opts2Loss[0].meanWinShare > 0);
+  assert.equal(opts2Loss[0].meanWinShare, 0);
   const losingClose2a = opts2Loss.find(({ action }) => action.kind === "play" && action.card === 11 && action.slot === 11);
   assert.equal(losingClose2a?.isExact, true);
   assert.equal(losingClose2a.meanWinShare, 0);
@@ -180,29 +179,13 @@ function testSearchV2Parity() {
   const fiveJokers = { ...fourJokers, board: ["*", ...fourJokers.board.slice(1)] };
   assert.equal(searchReadingV2(fiveJokers, 11, 14, [], null, 4, 64).length, 0);
 
-  // Equal points favor the leftmost card in hand, then the leftmost slot for that card.
-  const openBoard = [".", ".", ".", ".", ".", ".", "7", ".", ".", ".", ".", ".", "."];
-  function houseMove(theirs, board = openBoard) {
-    const pos = PortauPosition.read({ board, ours: ["3", "4", "5", "6"], theirs }, 4, 4);
-    pos.turn = 1;
-    return houseAIRolloutAction(pos);
-  }
-  assert.deepEqual(houseMove(["K", "2", "7", "7"]), { kind: "play", card: 12, slot: 12 });
-  assert.deepEqual(houseMove(["2", "K", "7", "7"]), { kind: "play", card: 1, slot: 1 });
-  assert.deepEqual(houseMove(["Joker", "K", "2", "7"]), { kind: "play", card: 13, slot: 0 });
-  assert.deepEqual(houseMove(["K", "Joker", "2", "7"]), { kind: "play", card: 12, slot: 12 });
-  assert.deepEqual(houseMove(["K", "Joker", "2", "7"], ["A", ...openBoard.slice(1)]), { kind: "play", card: 13, slot: 3 });
-  const twoReclaims = [".", "*", ".", ".", ".", ".", "7", ".", ".", ".", ".", ".", "*"];
-  assert.deepEqual(houseMove(["K", "2", "7", "7"], twoReclaims), { kind: "reclaim", slot: 12 });
-  assert.deepEqual(houseMove(["K", "2", "A", "7"], twoReclaims), { kind: "play", card: 0, slot: 0 });
-
-  // With K as the only empty slot, no card can be played from this hand.
+  // Generic player search still respects trade locks and the full-hand exchange rule.
   const blockedHand = { ...fourJokers, board: ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "."], ours: ["2", "9", "J", "5"] };
   const lockedPosition = PortauPosition.read(blockedHand, 11, 14, [0, 1], 2, 4);
-  assert.ok(!lockedPosition.actions().some((a) => a.kind === "tradeAll"));
-  assert.deepEqual(houseAIRolloutAction(lockedPosition), { kind: "tradeOne", index: 2, card: 10 });
+  assert.ok(!lockedPosition.actions().some(a => a.kind === "tradeAll"));
+  assert.ok(searchPortauV2(lockedPosition, 16).every(({ action }) => action.kind === "tradeOne" && action.index >= 2));
   const spentTrades = PortauPosition.read(blockedHand, 11, 14, [0, 1, 2, 3], 0, 4);
-  assert.deepEqual(houseAIRolloutAction(spentTrades), { kind: "tradeAll" });
+  assert.deepEqual(spentTrades.actions(), [{ kind: "tradeAll" }]);
 
   const r8 = { board: [".", ".", "3", ".", ".", "6", ".", ".", ".", "10", ".", "Q", "."], ours: ["A", "4", "8", "Joker"], theirs: ["2", "7", "J", "K"] };
   const t0 = performance.now();
@@ -211,11 +194,8 @@ function testSearchV2Parity() {
   assert.ok(opts8.length >= 12 && dt < 400, `Search latency too slow: ${dt} ms`);
 
   for (const option of [...opts8, ...opts2Loss]) {
-    assert.equal(option.scenarios.length, 2);
-    const house = option.scenarios.find((scenario) => scenario.model === "houseAI");
-    const tactical = option.scenarios.find((scenario) => scenario.model === "tactical");
-    assert.ok(house && tactical);
-    assert.ok(Math.abs(option.meanWinShare - (0.8 * house.winShare + 0.2 * tactical.winShare)) < 1e-9);
+    assert.deepEqual(option.scenarios.map(scenario => scenario.model), ["tactical"]);
+    assert.equal(option.meanWinShare, option.scenarios[0].winShare);
   }
 
   console.log(`[PASS] strategy regression: endgame, Joker limits, trade locks and search weighting (12-action search took ${dt.toFixed(1)} ms)`);
@@ -819,7 +799,7 @@ function testOfflineAndPrivacy() {
     assert.ok(!/\burl\(\s*["']?https?:/.test(text), `${rel(f)}: remote CSS url()`);
     for (const m of text.matchAll(/\bfetch\(\s*([^)]*)\)/g)) extFetchTargets.push(m[1].trim());
   }
-  assert.ok(extFetchTargets.length > 0 && extFetchTargets.every((a) => /^"assets\/[\w.]+"$/.test(a)), `fetch() may only load bundled assets: ${extFetchTargets}`);
+  assert.ok(extFetchTargets.length > 0 && extFetchTargets.every((a) => /^"assets\/(?:[\w.]+|dealer_routes\/(?:[1-9]|1[0-3])\.bin\.gz)"$/.test(a)), `fetch() may only load bundled assets: ${extFetchTargets}`);
   const manifest = JSON.parse(fs.readFileSync(path.join(EXT_ROOT, "manifest.json"), "utf8"));
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.content_scripts, undefined);
@@ -854,11 +834,35 @@ function testOfflineAndPrivacy() {
   console.log(`[PASS] offline + privacy: no network APIs, fetch() only loads bundled assets; ${textFiles.length} text files and ${files.length} paths free of private data; player-facing text has no jargon`);
 }
 
+function testJackCorners() {
+  function patch(a,b) {
+    const result=new Float32Array(64*80*3).fill(0.74);
+    for(const [shape,rotate] of [[a,false],[b,true]]) {
+      for (const [x,y] of shape) {
+        const j=rotate ? (79-y)*64+63-x : y*64+x;
+        for(let c=0;c<3;c++)result[c*5120+j]=0.30;
+      }
+    }
+    return result;
+  }
+  const jack=[[4,3],[5,3],[6,3],[5,12],[4,13],[5,13]];
+  for(let y=4;y<=11;y++)jack.push([5,y],[6,y]);
+  const queen=[[5,3],[6,3],[5,11],[6,11],[7,12]];
+  for(let y=4;y<=10;y++)queen.push([3,y],[8,y]);
+  assert.equal(hasJackCorners(patch(jack,jack)),true);
+  assert.equal(hasJackCorners(patch(jack,queen)),false);
+  assert.equal(hasJackCorners(patch(queen,queen)),false);
+  assert.equal(hasJackCorners(patch(jack,[])),false);
+  assert.equal(hasJackCorners(patch([],[])),false);
+  console.log("[PASS] J requires both corner glyphs; Q and incomplete glyphs rejected");
+}
+
 function main() {
   execFileSync(process.execPath, [path.join(__dirname, "async_search.mjs")], { stdio: "inherit" });
   execFileSync(process.execPath, [path.join(__dirname, "live.mjs")], { stdio: "inherit" });
   const models = loadAssets();
   testModelsAndNegatives(models);
+  testJackCorners();
   testWindowScores(models);
   execFileSync(process.execPath, [path.join(__dirname, "recording.mjs")], { stdio: "inherit" });
   testSearchV2Parity();

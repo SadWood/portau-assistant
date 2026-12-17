@@ -1,5 +1,8 @@
 # Portau Assistant
 
+
+Dealer mode uses a local opening book after you confirm the opening. Against the fixed model it covers 151,852 openings: 151,850 wins, one draw, one loss. The book contains routes and replay draws, not RNG seeds. Guidance stops if the observed board diverges.
+
 **English** | [简体中文](README.zh-CN.md)
 
 A free browser extension for Warframe's Portau card game. It reads the cards and scores on your screen, suggests what to play, and saves matches for review.
@@ -47,7 +50,7 @@ Install the extension on the computer that runs the game. You need Chrome or Edg
 
 The assistant automatically adapts to **16:9, 16:10 and 21:9**. Share the full game window so the outermost cards, both portraits and both scores stay visible. The assistant ignores black bars and locates the table and the side controls independently.
 
-The assistant expects the House to play the card that scores the most points. If several cards score equally, it expects the House to play the leftmost one in its hand, even if it’s a Joker. The same hand order applies when more than one card can take back a Joker.
+Choose the match strategy manually. **Dealer · Opening book** uses the offline book when the opening and subsequent cards match; no seed is displayed. **Player · General strategy** uses tactical analysis. **Friendly practice · Try to lose** is opt-in and off by default. Use it only with a consenting friend. It shows legal moves aiming for a loss, with no probability estimates or voice tips in this mode. The outcome still depends on the cards and on how your friend plays.
 
 Each board slot can be empty, hold a Joker, or hold an ordinary card whose rank is fixed by the slot. The assistant combines the scores for all ordinary ranks on the board. It still reads individual ranks in both hands and waits when the image is unclear.
 
@@ -78,7 +81,7 @@ The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** 
 - Everything runs on your computer. The extension makes no network requests and uses local `storage` for your reviews and language choice. Your browser asks you which window to share and which folder to write to if you choose to link one.
 - Screen frames are looked at in memory and thrown away. Screenshots are never saved.
 - It doesn't touch Warframe in any way: no memory reading, no file changes, no keyboard or mouse automation. You make every move yourself.
-- It is meant for matches against the NPC House and for reviewing your games afterward. Please don't use it in matches against other players.
+- Use strategy assistance only where the rules and other participants allow it. The optional practice mode requires both players’ agreement.
 
 ## Known limits
 
@@ -117,3 +120,8 @@ Portau Assistant is an independent fan project. It is not affiliated with, endor
 ## License
 
 [MIT](LICENSE) © 2026 SadWood
+
+
+## Acknowledgment
+
+Thanks to [Portau Lens](https://github.com/furyth666/portau-lens-public) for the reference work on dealer card order.

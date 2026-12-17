@@ -84,10 +84,10 @@ export function createSearch() {
     pending = null;
   }
 
-  function run(reading, ours, theirs, lockedArr) {
+  function run(reading, ours, theirs, lockedArr, yielding = false) {
     cancel();
     return new Promise((resolve) => {
-      const args = structuredClone([reading, ours, theirs, lockedArr]);
+      const args = structuredClone(yielding === true ? [reading, ours, theirs, lockedArr, null, 4, 256, { yielding: true }] : [reading, ours, theirs, lockedArr]);
       pending = { id: ++nextId, args, resolve };
       dispatch();
     });

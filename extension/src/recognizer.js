@@ -1,5 +1,7 @@
 import {
   RANKS,
+  PATCH_W,
+  PATCH_H,
   PATCH_STRIDE,
   PATCH_FLOATS,
   DIGIT_W,
@@ -32,6 +34,47 @@ const JOKER_CLASS_INDEX = 13;
 const EMPTY_CLASS_INDEX = 14;
 const UI_CLASSES = ["playing", "waiting", "trade_btn", "win", "loss", "tie", "house", "next_btn", "other"];
 const UI_OTHER_INDEX = 8;
+
+// An upright J is a thin, aligned stem with a short top serif and a
+// leftward hook. Use both opposite corners, with bottom-right rotated.
+// This check is only corroboration for a strong, ambiguous J/Q CNN vote.
+export function hasJackCorners(patch) {
+  const luma = (x, y, rotate) => {
+    const at = rotate ? (PATCH_H - 1 - y) * PATCH_W + PATCH_W - 1 - x : y * PATCH_W + x;
+    return (patch[at] + patch[at + PATCH_STRIDE] + patch[at + 2 * PATCH_STRIDE]) / 3;
+  };
+  function corner(rotate) {
+    const paper = [5, 8, 11].flatMap(y => [10, 11, 12].map(x => luma(x, y, rotate))).sort((a,b) => a-b)[4];
+    if (paper < 0.43) return false;
+    const runs = y => {
+      const xs = [];
+      for (let x = 2; x <= 11; x++) if (luma(x, y, rotate) < paper * 0.63) xs.push(x);
+      return xs;
+    };
+    const stems = [];
+    for (let y = 5; y <= 10; y++) {
+      const row = runs(y);
+      // Wider or broken ink is not the single straight stem we require.
+      if (row.length && (row.length > 3 || row.at(-1) - row[0] > 2)) return false;
+      if (row.length) stems.push(row.at(-1));
+    }
+    if (stems.length < 5 || Math.max(...stems) - Math.min(...stems) > 1) return false;
+    const stem = Math.max(...stems);
+    const serif = [2, 3, 4].some(y => {
+      const row = runs(y);
+      return row.includes(stem) && row.includes(stem - 2);
+    });
+    const hook = [11, 12, 13, 14, 15].some(y => {
+      const row = runs(y);
+      return row.length > 0 && row.at(-1) <= stem - 1 && row[0] <= stem - 2;
+    });
+    return serif && hook;
+  }
+  return corner(false) && corner(true);
+}
+
+const ambiguousJackQueen = p => p[10] + p[11] >= 0.70 && p[10] >= 0.18 && p[11] >= 0.18 &&
+  p.every((v,i) => i === 10 || i === 11 || v < Math.min(p[10],p[11]));
 
 function evalHand(probs) {
   if (probs[EMPTY_CLASS_INDEX] >= 0.50) {
@@ -721,6 +764,12 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
             const best = fullPass.reduce((a, b) => (a.score >= b.score ? a : b));
             handPreds[h] = best.pred;
             allProbs[h] = best.probs;
+          } else if (ambiguousJackQueen(allProbs[h]) && hasJackCorners(activePatches[h])) {
+            const jack = fullPass.filter(x => x.cls === 10 && x.score >= 0.80).sort((a,b) => b.score - a.score);
+            if (jack.length >= 2 && fullPass.every(x => x.cls === 10)) {
+              handPreds[h] = jack[0].pred;
+              allProbs[h] = jack[0].probs;
+            }
           }
         }
 
@@ -788,6 +837,50 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
       reading = constrainedDecode21(allProbs.slice(0, 8), allProbs.slice(8, 21));
     }
   }
+
+  // A very dark card may be confidently classified as empty and therefore
+  // never reach the unknown-slot rescues above. A broad, neutral center is
+  // independent evidence of a card surface; the CNN still has to agree on
+  // occupancy at two exposures. Never overwrite a known occupied slot.
+  const darkBoardCandidates = [];
+  const darkBoardReady = !settled && [...reading.ours, ...reading.theirs].filter(x => x !== "?").length >= 6;
+  if (darkBoardReady) {
+    for (let i = 0; i < 13; i++) {
+      if (reading.board[i] !== ".") continue;
+      if (cache?.darkBoardReady && allProbs[8 + i] === cache.probs?.[8 + i]) continue;
+      const patch = boardPatches[i];
+      let neutral = 0, sampled = 0;
+      for (let row = 8; row < PATCH_H - 8; row += 2) {
+        for (let col = 9; col < PATCH_W - 9; col += 2) {
+          const at = row * PATCH_W + col;
+          const r = patch[at], g = patch[at + PATCH_STRIDE], b = patch[at + 2 * PATCH_STRIDE];
+          const mean = (r + g + b) / 3;
+          sampled++;
+          if (mean >= 0.17 && mean <= 0.49 && Math.max(r, g, b) - Math.min(r, g, b) <= 0.09) neutral++;
+        }
+      }
+      if (neutral / sampled >= 0.65) darkBoardCandidates.push(i);
+    }
+  }
+  let rescuedDarkBoard = false;
+  // Keep added GPU batches below the 21-patch live recognition batch.
+  for (let cursor = 0; cursor < darkBoardCandidates.length; cursor += 10) {
+    const batch = darkBoardCandidates.slice(cursor, cursor + 10);
+    const patches = batch.flatMap(i => [1.6, 2.05].map(gain => boardPatches[i].map(x => Math.min(1, gain * x))));
+    const pp = runModel(cardModel, packBatch(patches), patches.length, 3);
+    for (let j = 0; j < batch.length; j++) {
+      const i = batch[j], a = evalBoard(pp[2 * j], i), b = evalBoard(pp[2 * j + 1], i);
+      if (a.label === b.label && a.label !== "." && a.label !== "?" &&
+          a.confidence >= 0.85 && b.confidence >= 0.85 && a.margin >= 0.5 && b.margin >= 0.5) {
+        const best = a.confidence >= b.confidence ? a : b;
+        boardPreds[i] = best;
+        allProbs[8 + i] = best.probs;
+        rescuedDarkBoard = true;
+      }
+    }
+  }
+  if (rescuedDarkBoard) reading = constrainedDecode21(allProbs.slice(0, 8), allProbs.slice(8, 21));
+  if (cache) cache.darkBoardReady = darkBoardReady;
 
   // Compare gradual motion against the pixels actually classified, not
   // against an ever-moving reference from the immediately preceding frame.
