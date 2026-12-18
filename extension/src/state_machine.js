@@ -133,6 +133,9 @@ export function canConfirmPair(samples, previous, locked) {
   const { ourScore, theirScore, turn } = samples[0].meta;
   if (!frames[0].board.includes(".") || (locked.size && turn !== "ours")) return false;
   const changed = frames[0].board.flatMap((v, i) => v === previous.reading.board[i] ? [] : [i]);
+  if (!changed.length) {
+    return ourScore === previous.ourScore && theirScore === previous.theirScore;
+  }
   if (changed.length) {
     // Avoid confirming the animation between placing a card and scoring it.
     if (locked.size || changed.length !== 1) return false;
@@ -526,6 +529,7 @@ export class MatchStateMachine {
     this.oursTradesThisTurn = 0;
     this.oursTradesThisMatch = 0;
     this.midTurnLockUncertain = false;
+    this.unscoredAddedSlot = null;
     this.lastWarning = null;
     this.lastWarningSpec = null;
   }
@@ -542,6 +546,7 @@ export class MatchStateMachine {
     this.lockedSlots = new Set(slots);
     this.oursTradesThisTurn = slots.size;
     this.midTurnLockUncertain = false;
+    this.unscoredAddedSlot = null;
     const prev = this.lastCommitted;
     const sameHand = prev && reading.ours.every((card, i) => card === prev.reading.ours[i]);
     const sameTheirs = prev && reading.theirs.every((card, i) => card === prev.reading.theirs[i]);
@@ -562,10 +567,12 @@ export class MatchStateMachine {
     if (!prior || !frames.length) return null;
     const conflicts = prior.flatMap((v, i) =>
       v === RANKS[i] && reading.board[i] === "*" ? [i] : []);
-    const slot = conflicts[0];
-    if (conflicts.length !== 1 || this.manualRanks.has(slot)) return null;
-    return frames.every(f => f.inferred?.[8 + slot] && f.reading.board[slot] === "*" &&
-      f.boardProbs?.[slot]?.[13] >= 0.90) ? slot : null;
+    if (!conflicts.length || conflicts.some((s) => this.manualRanks.has(s))) return null;
+    const ok = conflicts.every((slot) =>
+      frames.every((f) => f.inferred?.[8 + slot] && f.reading.board[slot] === "*" &&
+        f.boardProbs?.[slot]?.[13] >= 0.78)
+    );
+    return ok ? conflicts : null;
   }
 
   step(reading, meta, ourPatches = [], visualLockedSlots = new Set(), frames = [], theirPatches = null) {
@@ -613,18 +620,29 @@ export class MatchStateMachine {
     let warning = null;
     let warningSpec = null;
     let correctedJokerSlot = null;
+    let addedSlots = [];
     if (prev) {
       let prior = prev.reading;
       if (frames.length === JOKER_CONFIRM_FRAMES) {
-        const slot = this.jokerCandidate(reading, frames);
-        if (slot !== null) {
-          correctedJokerSlot = slot;
-          prior = { ...prior, board: prior.board.with(slot, "*") };
-          const issue = validateConservationIssue(prior);
+        const jSlots = this.jokerCandidate(reading, frames);
+        if (jSlots && jSlots.length > 0) {
+          let nextBoard = prior.board.slice();
+          for (const s of jSlots) nextBoard[s] = "*";
+          const candPrior = { ...prior, board: nextBoard };
+          const issue = validateConservationIssue(candPrior);
           if (issue) return ignored(msg("sm.consFailed", { err: issue }));
+          prior = candPrior;
+          correctedJokerSlot = jSlots[0];
         }
       }
-      const addedSlots = [];
+      if (this.unscoredAddedSlot !== null) {
+        const u = this.unscoredAddedSlot;
+        if (prior.board[u] !== "." && reading.board[u] === "." &&
+            reading.board.some((c, idx) => idx !== u && prior.board[idx] === "." && c !== ".")) {
+          prior = { ...prior, board: prior.board.with(u, ".") };
+        }
+      }
+      let reclaimedCount = 0;
       for (let i = 0; i < 13; i++) {
         const oldCell = prior.board[i];
         const newCell = reading.board[i];
@@ -633,9 +651,25 @@ export class MatchStateMachine {
           addedSlots.push(i);
         } else if (oldCell === "*" && newCell === RANKS[i]) {
           // legal Joker reclaim
+          reclaimedCount++;
         } else {
           return ignored(msg("sm.illegalRollback", { rank: RANKS[i], old: oldCell, new: newCell }));
         }
+      }
+      if (
+        addedSlots.length === 1 &&
+        reclaimedCount === 0 &&
+        reading.board.includes(".") &&
+        prev.ourScore !== null &&
+        meta.ourScore !== null &&
+        prev.theirScore !== null &&
+        meta.theirScore !== null &&
+        meta.ourScore === prev.ourScore &&
+        meta.theirScore === prev.theirScore &&
+        prev.turn !== "unknown" &&
+        meta.turn === prev.turn
+      ) {
+        return ignored(msg("sm.unscoredHover", { rank: RANKS[addedSlots[0]] }));
       }
 
       const boardChanged = reading.board.some((v, i) => v !== prior.board[i]);
@@ -705,6 +739,17 @@ export class MatchStateMachine {
       this.midTurnLockUncertain = false;
     }
 
+    this.unscoredAddedSlot =
+      prev &&
+      addedSlots.length === 1 &&
+      prev.ourScore !== null &&
+      meta.ourScore !== null &&
+      prev.theirScore !== null &&
+      meta.theirScore !== null &&
+      meta.ourScore === prev.ourScore &&
+      meta.theirScore === prev.theirScore
+        ? addedSlots[0]
+        : null;
     this.lastWarning = warning;
     this.lastWarningSpec = warningSpec;
     this.lastCommitted = {

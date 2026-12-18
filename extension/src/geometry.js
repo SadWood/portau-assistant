@@ -10,7 +10,7 @@ export const TEXT_W = 64;
 export const TEXT_H = 24;
 
 const WARM_BOARD_X = [141, 280, 417, 556, 697, 831, 973, 1111, 1251, 1389, 1528, 1666, 1806];
-const WARM_BOARD_S = [-32, -26, -23, -15, -10, -5, -1, 4, 10, 20, 25, 28, 31];
+const WARM_BOARD_S = [-32, -26, -23, -15, -10, -5, -1, 4, 10, 18, 23, 28, 31];
 
 export const SHARED_HAND_QUADS = [
   [733, 297, 838, 297, 720, 407, 826, 407],

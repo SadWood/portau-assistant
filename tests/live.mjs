@@ -4,7 +4,7 @@ import { FrameSource } from "../extension/src/frame_source.js";
 import { detectViewport } from "../extension/src/geometry.js";
 import { MatchRecorder } from "../extension/src/recorder.js";
 import * as state from "../extension/src/state_machine.js";
-import { constrainedDecode21 } from "../extension/src/recognizer.js";
+import { constrainedDecode21, decodeBoardSlot } from "../extension/src/recognizer.js";
 import { PATCH_FLOATS } from "../extension/src/geometry.js";
 
 // Without evidence of a cropped card row, preserve the centered 16:9 fit.
@@ -111,7 +111,7 @@ assert.ok(pair(sample(), sample()));
 assert.ok(pair(sample(reading, { ourScore: 2, turn: "theirs" }), sample(reading, { ourScore: 2, turn: "theirs" })));
 assert.ok(!pair(sample(), sample(moved, { ourScore: 5 })));
 assert.ok(!pair(sample(), sample(moved, { inGame: false })));
-assert.ok(pair(sample(reading, { ourScore: 4 }), sample(reading, { ourScore: 4 })));
+assert.ok(!pair(sample(reading, { ourScore: 4 }), sample(reading, { ourScore: 4 })));
 assert.ok(!pair(sample(), sample(), null));
 assert.ok(!pair(sample(), sample(reading)));
 assert.ok(!pair(sample(), sample(moved, { turn: "theirs" })));
@@ -550,11 +550,25 @@ console.log("[PASS] unsupported transfer continues with the direct reader");
   ]) assert.equal(submit(frames).kind, "ignored");
   for (const r of [
     { ...real, board: real.board.with(4, ".") },
-    { ...real, board: real.board.with(4, "*") },
     { ...real, ours: ["Joker", "Joker", "Joker", "7"] },
   ]) {
     assert.equal(submit(strong().map(() => observation(1, true, r)), r).kind, "ignored");
     assert.equal(game.lastCommitted.reading.board[5], "6");
+  }
+  // Multi-slot Joker self-correction (e.g. 9 & 10 both miscommitted -> recovered together)
+  {
+    const multi = new state.MatchStateMachine();
+    const bothWrong = { ...atSix, board: atSix.board.with(4, "5").with(5, "6") };
+    const bothRight = { ...atSix, board: atSix.board.with(4, "*").with(5, "*") };
+    const multiObs = Array.from({ length: 5 }, () => ({
+      reading: bothRight,
+      inferred: Array(21).fill(true),
+      boardProbs: bothRight.board.map(() => Object.assign(Array(15).fill(0), { 13: 0.85, 5: 0.15 })),
+    }));
+    multi.step(bothWrong, scores);
+    assert.equal(multi.step(bothRight, scores, [], new Set(), multiObs).kind, "committed");
+    assert.equal(multi.lastCommitted.reading.board[4], "*");
+    assert.equal(multi.lastCommitted.reading.board[5], "*");
   }
   assert.equal(submit(strong()).kind, "committed");
   assert.deepEqual([...game.lockedSlots], [3]);
@@ -709,5 +723,68 @@ console.log("[PASS] independent Joker correction, manual priority, locks and con
     hasTradeBtn: false, hasSingleTradeZone: true,
   });
   assert.equal(resMidNextTurn.midTurnLockUncertain, false);
+}
+// Hover guard & unscored-slot auto-rollback regressions + numeric/conservation Joker guards.
+{
+  const hoverSM = new state.MatchStateMachine();
+  const base9 = {
+    board: ["A", "2", "3", ".", "5", "6", "7", ".", "*", ".", "J", "Q", "."],
+    ours: ["4", "4", "K", "Joker"],
+    theirs: ["7", "Joker", "Q", "8"],
+  };
+  const baseMeta = { inGame: true, ourScore: 20, theirScore: 18, turn: "theirs" };
+  assert.equal(hoverSM.step(base9, baseMeta).kind, "committed");
+  // Opponent hovers 8 over slot 8 (index 7) with 0 score change on theirs turn -> ignored!
+  const hover8 = { ...base9, board: base9.board.with(7, "8"), theirs: ["7", "Joker", "Q", "Q"] };
+  const hoverRes = hoverSM.step(hover8, baseMeta);
+  assert.equal(hoverRes.kind, "ignored");
+  assert.equal(hoverRes.reasonSpec.key, "sm.unscoredHover");
+  // Opponent actually drops Joker onto slot 10 (index 9) -> commits both * on 9 & 10!
+  const real10 = {
+    board: ["A", "2", "3", ".", "5", "6", "7", ".", "*", "*", "J", "Q", "."],
+    ours: ["4", "4", "K", "Joker"],
+    theirs: ["7", "Q", "8", "K"],
+  };
+  const afterMeta = { inGame: true, ourScore: 20, theirScore: 25, turn: "ours" };
+  assert.equal(hoverSM.step(real10, afterMeta).kind, "committed");
+  assert.equal(hoverSM.lastCommitted.reading.board[8], "*");
+  assert.equal(hoverSM.lastCommitted.reading.board[9], "*");
+
+  // Unscored-slot auto-rollback when a 0:0 turn-flipped bogus card previously committed
+  const rbSM = new state.MatchStateMachine();
+  assert.equal(rbSM.step(base9, baseMeta).kind, "committed");
+  assert.equal(rbSM.step(hover8, { ...baseMeta, turn: "ours" }).kind, "committed");
+  assert.equal(rbSM.unscoredAddedSlot, 7);
+  assert.equal(rbSM.step(real10, afterMeta).kind, "committed");
+  assert.equal(rbSM.lastCommitted.reading.board[7], ".");
+  assert.equal(rbSM.lastCommitted.reading.board[9], "*");
+
+  // Numeric board slot court-mass Joker guard
+  const courtBiasProbs = Object.assign(Array(15).fill(0), { 10: 0.25, 11: 0.25, 12: 0.25, 13: 0.22, 14: 0.03 });
+  assert.equal(decodeBoardSlot(courtBiasProbs, 9), null);
+  assert.equal(decodeBoardSlot(Object.assign(Array(15).fill(0), { 9: 0.55, 10: 0.25, 13: 0.18, 14: 0.02 }), 9)?.c1, 9);
+
+  // 2-board-Joker conservation guard against demoting unsupported board Joker
+  const mk = (vals) => Object.assign(Array(15).fill(0), vals);
+  const emptyBoard = Array.from({ length: 13 }, () => mk({ 14: 1 }));
+  const board2J = emptyBoard.map((p, i) => {
+    if (i === 8) return mk({ 13: 0.96, 14: 0.04 });
+    if (i === 9) return mk({ 13: 0.72, 10: 0.13, 11: 0.12, 9: 0.01, 14: 0.02 });
+    return p;
+  });
+  const hand3J = [
+    mk({ 13: 0.85, 10: 0.10, 14: 0.05 }),
+    mk({ 13: 0.84, 11: 0.12, 14: 0.04 }),
+    mk({ 13: 0.73, 12: 0.24, 14: 0.03 }), // weak false Joker in hand with real K=0.24 runner-up
+    mk({ 1: 0.96, 14: 0.04 }),
+    mk({ 2: 0.96, 14: 0.04 }),
+    mk({ 3: 0.96, 14: 0.04 }),
+    mk({ 4: 0.96, 14: 0.04 }),
+    mk({ 5: 0.96, 14: 0.04 }),
+  ];
+  const decoded2J = constrainedDecode21(hand3J, board2J);
+  assert.equal(decoded2J.board[8], "*");
+  assert.equal(decoded2J.board[9], "*");
+  assert.equal(decoded2J.theirs[2], "K");
 }
 console.log("[PASS] conservation elimination, same-match hand continuity, and rule-prior score recovery");

@@ -128,6 +128,12 @@ function ordinaryMass(p) {
   return sum;
 }
 
+function numericMass(p) {
+  let sum = 0;
+  for (let i = 0; i < 10; i++) sum += p[i];
+  return sum;
+}
+
 function maxOrdinaryProb(p) {
   let best = 0;
   for (let i = 0; i < JOKER_CLASS_INDEX; i++) {
@@ -151,7 +157,7 @@ function boardCandidates(p, slot) {
   return { c1, p1, c2, p2 };
 }
 
-function boardAccepted({ c1, p1, p2 }, probs) {
+function boardAccepted({ c1, p1, p2 }, probs, slot = undefined) {
   // Keep borderline empty/Joker readings only with a clear lead over
   // the runner-up. Wrong ranks no longer drop out of the denominator.
   if (c1 === EMPTY_CLASS_INDEX) {
@@ -164,6 +170,11 @@ function boardAccepted({ c1, p1, p2 }, probs) {
     return p1 >= 0.58 && maxOrd < 0.12 && empty < 0.15 &&
       p1 - Math.max(maxOrd, empty) >= 0.42;
   }
+  // Prevent a landing Joker's figure artwork from masquerading as a numeric
+  // board slot via J/Q/K mass when numeric ranks (A..10) have negligible vote.
+  if (slot !== undefined && slot < 10 && probs[JOKER_CLASS_INDEX] >= 0.18 && numericMass(probs) < 0.20) {
+    return false;
+  }
   // A flat 15-way output adds up to 13/15 ordinary even on noise.
   // Require a signal in any rank, without matching it to the slot.
   return p1 >= 0.72 && p1 - p2 >= 0.20 &&
@@ -172,7 +183,7 @@ function boardAccepted({ c1, p1, p2 }, probs) {
 
 function evalBoard(probs, slot) {
   const d = boardCandidates(probs, slot);
-  const label = boardAccepted(d, probs) ? boardLabelForClass(d.c1, slot) : "?";
+  const label = boardAccepted(d, probs, slot) ? boardLabelForClass(d.c1, slot) : "?";
   return { label, confidence: d.p1, margin: d.p1 - d.p2, probs };
 }
 
@@ -222,7 +233,7 @@ export function decodeHandSlot(p) {
 export function decodeBoardSlot(probs, slot) {
   if (!probs || probs.length < 15) return null;
   const d = boardCandidates(probs, slot);
-  return boardAccepted(d, probs) ? d : null;
+  return boardAccepted(d, probs, slot) ? d : null;
 }
 
 export function constrainedDecode21(handProbs, boardProbs) {
@@ -264,6 +275,11 @@ export function constrainedDecode21(handProbs, boardProbs) {
         const cand = secondBest[slot];
         if (!cand || cand.p2 < 0.20) continue;
         if (cand.c2 < 14 && counts[cand.c2] >= 4) continue;
+        if (overC === JOKER_CLASS_INDEX && slot >= 8 && cand.c2 === slot - 8) {
+          const bIdx = slot - 8;
+          const bp = boardProbs?.[bIdx];
+          if (bp && bp[bIdx] < 0.10 && (bIdx >= 10 || numericMass(bp) < 0.20)) continue;
+        }
         const gap = cand.p1 - cand.p2;
         if (gap < bestGap) {
           bestGap = gap;
@@ -823,7 +839,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
         const stage2OurShifts = [[-4, -4], [4, 4], [-4, 4], [4, -4], [-7, 0], [7, 0], [0, -8], [0, 8], [0, -14], [0, -20]];
         const stage2 = sampleMicroShifts(
           (i) => (i >= 4 ? stage2OurShifts : stage2TheirShifts),
-          (s) => (s === 0 || s === 12 ? stage2EdgeBoardShifts : stage2BoardShifts),
+          (s) => (s <= 3 || s >= 9 ? stage2EdgeBoardShifts : stage2BoardShifts),
           remHands,
           remBoard
         );

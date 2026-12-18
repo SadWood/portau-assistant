@@ -87,6 +87,7 @@ let recheck = [];
 let nextRecheck = null;
 let lastConfirmed = null;
 let consecutiveOutOfGame = 0;
+let scoreAheadWaits = 0;
 let isPolling = false;
 let isPaused = false;
 let stopPolling = null;
@@ -98,6 +99,7 @@ function invalidateSamples() {
   cancelSearch();
   revision++;
   nextRecheck = null;
+  scoreAheadWaits = 0;
   samples = [];
   recheck = [];
   resetCache = true;
@@ -1944,6 +1946,9 @@ async function pollOnce() {
       }
     }
 
+    if (samples.length > 0 && Boolean(current.settlement) !== Boolean(samples.at(-1)?.meta?.settlement)) {
+      samples = [];
+    }
     samples.push(sample);
     if (current.inGame && samples.length < 3) {
       if (automaticInvalid || manualOverrideActive ||
@@ -2204,7 +2209,7 @@ async function pollOnce() {
       }
       if (detailedFrames.length >= 3) {
         const activeLocks = getActiveLockedSet();
-        lastReading = reading;
+        if (!cardConflict || !lastReading) lastReading = reading;
         syncManualPickers(reading, meta, activeLocks, false);
         renderVisualBoard({
           reading,
@@ -2250,6 +2255,25 @@ async function pollOnce() {
       showUnavailable(msg("status.confirming"));
       return;
     }
+    if (
+      stateMachine.lastCommitted &&
+      reading.board.includes(".") &&
+      reading.board.every((v, i) => v === stateMachine.lastCommitted.reading.board[i]) &&
+      stateMachine.lastCommitted.ourScore != null &&
+      meta.ourScore != null &&
+      stateMachine.lastCommitted.theirScore != null &&
+      meta.theirScore != null
+    ) {
+      const dOur = meta.ourScore - stateMachine.lastCommitted.ourScore;
+      const dTheir = meta.theirScore - stateMachine.lastCommitted.theirScore;
+      const isPlayDelta = (d) => d === 2 || d === 4 || d === 7;
+      if (((isPlayDelta(dOur) && dTheir === 0) || (isPlayDelta(dTheir) && dOur === 0)) && scoreAheadWaits < 2) {
+        scoreAheadWaits++;
+        showUnavailable(msg("status.confirming"));
+        return;
+      }
+    }
+
     const evidence = metas.every(m => m.inGame && !m.settlement) ? detailedFrames : [];
     const outcome = stateMachine.step(reading, meta, lastPatches, fusedLocks, evidence);
     if (outcome.kind === "ignored") {
@@ -2263,6 +2287,7 @@ async function pollOnce() {
       return;
     }
 
+    scoreAheadWaits = 0;
     automaticInvalid = false;
     nextRecheck = null;
     lastConfirmed = source.lastResult;
