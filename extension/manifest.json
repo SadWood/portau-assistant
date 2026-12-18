@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "description": "__MSG_extDescription__",
   "default_locale": "en",
   "permissions": [
@@ -17,6 +17,26 @@
   "background": {
     "service_worker": "background.js",
     "type": "module"
+  },
+  "commands": {
+    "toggle-compact": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "__MSG_cmdCompactDesc__"
+    },
+    "toggle-pause": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "__MSG_cmdPauseDesc__"
+    },
+    "toggle-voice": {
+      "suggested_key": {
+        "default": "Alt+Shift+V"
+      },
+      "description": "__MSG_cmdVoiceDesc__"
+    }
   },
   "icons": {
     "16": "icons/icon16.png",

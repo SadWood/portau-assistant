@@ -29,25 +29,41 @@ export async function loadRouteShard(starter) {
 export function setupDealerRoutePanel({ getNode, getLang, getFrame, allowAction = () => true, onChange = () => {}, load = loadRouteShard }) {
   const tracker = new DealerRouteTracker();
   const panel = getNode("dealer-route-panel"), start = getNode("dealer-route-start"), stop = getNode("dealer-route-stop");
-  let enabled = true, held = false, buffered = [], autoAttempted = false, progressed = false;
+  const statusNode = getNode("dealer-route-status");
+  let enabled = true, held = false, stopped = false, detailOpen = false, buffered = [], autoAttempted = false, progressed = false;
+  function canResume() {
+    return enabled && stopped && tracker.status === "tracking";
+  }
   function paint() {
     const lang = getLang(), t = dealerRouteCopy(lang);
     const frame = enabled ? getFrame() : null;
     const starter = openingStarter(frame);
-    start.textContent = starter >= 0 ? (frame.turn === 0 ? t.startFirst : t.startSecond) : t.startShort;
-    start.title = starter >= 0 ? (frame.turn === 0 ? t.startFirstTitle : t.startSecondTitle) : t.start;
+    const resumable = canResume();
+    if (resumable) {
+      start.textContent = t.resumeShort;
+      start.title = t.resume;
+    } else {
+      start.textContent = starter >= 0 ? (frame.turn === 0 ? t.startFirst : t.startSecond) : t.startShort;
+      start.title = starter >= 0 ? (frame.turn === 0 ? t.startFirstTitle : t.startSecondTitle) : t.start;
+    }
     stop.textContent = t.stopShort;
     stop.title = t.stop;
-    start.disabled = !enabled || tracker.status === "loading";
-    start.hidden = tracker.status === "tracking";
-    stop.disabled = tracker.status === "idle";
-    stop.hidden = tracker.status === "idle";
+    start.disabled = !enabled || tracker.status === "loading" || (!resumable && starter < 0);
+    start.hidden = tracker.status === "tracking" && !stopped;
+    stop.disabled = tracker.status === "idle" || stopped;
+    stop.hidden = tracker.status === "idle" || stopped;
     const rec = current();
-    const detail = rec ? (rec.confirmed ? t.confirmed : t.provisional) + actionText(rec.action,lang) +
-      (rec.scores ? "\n"+t.result(...rec.scores) : "") : t[held ? "held" : tracker.status];
+    const detail = resumable
+      ? t.stopped
+      : rec
+        ? (rec.confirmed ? t.confirmed : t.provisional) + actionText(rec.action, lang) + (rec.scores ? "\n" + t.result(...rec.scores) : "")
+        : t[held ? "held" : tracker.status];
     let pillText = t.pillIdle;
     let pillCls = "is-idle";
-    if (held) {
+    if (resumable) {
+      pillText = t.pillStopped;
+      pillCls = "is-idle";
+    } else if (held) {
       pillText = t.pillHeld;
       pillCls = "is-loading";
     } else if (tracker.status === "loading") {
@@ -66,17 +82,24 @@ export function setupDealerRoutePanel({ getNode, getLang, getFrame, allowAction 
     const statusEl = getNode("dealer-route-status");
     statusEl.textContent = pillText;
     statusEl.title = detail ?? "";
-    statusEl.className = `pill pill-route ${pillCls}`;
+    statusEl.className = `pill pill-route pill-btn ${pillCls}`;
+    const expanded = Boolean(enabled && detailOpen && detail);
+    statusEl.setAttribute?.("aria-expanded", String(expanded));
+    const detailEl = getNode("dealer-route-detail");
+    if (detailEl) {
+      detailEl.textContent = detail ?? "";
+      detailEl.hidden = !expanded;
+    }
   }
   function current() {
-    const rec = enabled && !held ? tracker.recommendation() : null;
+    const rec = enabled && !held && !stopped ? tracker.recommendation() : null;
     return rec && allowAction(rec.action) ? rec : null;
   }
-  function clearRoute() { tracker.reset(); buffered = []; held = false; paint(); }
+  function clearRoute() { tracker.reset(); buffered = []; held = false; stopped = false; paint(); }
   function reset() { autoAttempted = false; progressed = false; clearRoute(); }
   function observe(reading, meta, { auto = false } = {}) {
     if (!enabled) return;
-    const p=routeFrame(reading,meta);
+    const p = routeFrame(reading, meta);
     if (!p) { held = true; paint(); return; }
     if (openingStarter(p) < 0) progressed = true;
     if (auto && !autoAttempted && !progressed) return begin(p);
@@ -95,25 +118,55 @@ export function setupDealerRoutePanel({ getNode, getLang, getFrame, allowAction 
     }
     autoAttempted = true;
     clearRoute();
-    const pending=tracker.start(p,load), ticket=tracker.ticket;
+    const pending = tracker.start(p, load), ticket = tracker.ticket;
     paint();
     try {
       if (await pending && tracker.ticket === ticket) {
-        for (const p of buffered) tracker.observe(p);
-        buffered=[];
+        for (const item of buffered) tracker.observe(item);
+        buffered = [];
       }
-    } catch { if (tracker.ticket === ticket) tracker.status="error"; }
+    } catch { if (tracker.ticket === ticket) tracker.status = "error"; }
     paint();
     if (tracker.ticket === ticket) onChange();
   }
+  statusNode?.addEventListener("click", () => {
+    detailOpen = !detailOpen;
+    paint();
+  });
   start.addEventListener("click", () => {
+    if (canResume()) {
+      stopped = false;
+      paint();
+      onChange();
+      return;
+    }
     const pending = begin(getFrame());
     if (tracker.status === "loading") onChange();
     return pending;
   });
-  stop.addEventListener("click", () => { autoAttempted = true; clearRoute(); onChange(); });
+  stop.addEventListener("click", () => {
+    autoAttempted = true;
+    if (tracker.status === "tracking") {
+      stopped = true;
+      held = false;
+      paint();
+    } else {
+      clearRoute();
+    }
+    onChange();
+  });
   paint();
-  return {paint, reset, observe, current, loading: () => tracker.status === "loading", hold(){held=true;paint();}, setEnabled(value){
-    enabled=value; panel.hidden=!value; clearRoute();
-  }};
+  return {
+    paint,
+    reset,
+    observe,
+    current,
+    loading: () => tracker.status === "loading",
+    hold() { held = true; paint(); },
+    setEnabled(value) {
+      enabled = value;
+      panel.hidden = !value;
+      clearRoute();
+    },
+  };
 }

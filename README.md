@@ -1,18 +1,15 @@
 # Portau Assistant
 
-
-Dealer mode uses a local opening book and automatically matches the opening once the full deal and first turn are recognized. You can also confirm it manually. Against the fixed model it covers 151,852 openings: 151,850 wins, one draw, one loss. The compact book reconstructs the card order locally from its model seeds, which are not shown in the UI. Guidance stops if the observed board diverges.
-
 **English** | [简体中文](README.zh-CN.md)
 
-A free browser extension for Warframe's Portau card game. It reads the cards and scores on your screen, suggests what to play, and saves matches for review.
+A free offline browser extension for Warframe's Portau card game, intended mainly for matches against the NPC **House dealer** and post-match review (not recommended for matches against human players). It reads the cards and scores on your screen, suggests your best move, and saves matches for review.
 
 - **100% local and offline.** No internet, no account, nothing is uploaded.
-- **Read-only.** It only looks at the picture of your game window. It doesn't read game memory, change game files, or play for you.
-- **Works with Borderless Fullscreen or Windowed mode,** and can float on top of the game in a small pinned window.
-- **Switch between a full panel and a mini capsule** at any time, even in the middle of a match.
-- **Reads cards and scores automatically.** The tip stays steady when you hover over a card. Click a card or score to correct it.
-- **Records every match** and saves a review when it ends.
+- **Read-only.** Looks at the shared game window only — never reads game memory, modifies game files, or plays for you.
+- **Dealer opening book.** Against the House dealer, matches a complete `0:0` opening automatically across 151,852 openings (151,850 wins, 1 draw, 1 loss). Click the status pill to view expected final scores, and seamlessly switches to general estimation if the game leaves the book.
+- **Works in Borderless Fullscreen or Windowed mode.** Pin it on top of your game in a floating window and switch between the **Full panel** and **Mini capsule** anytime.
+- **Automatic reading with one-click fixes.** Tips stay steady while hovering over cards, and clicking any card or score lets you correct a misread immediately.
+- **Match history & backup.** Auto-saves finished matches, syncs to a chosen local folder, or exports everything in one click.
 
 ![Portau Assistant in a live match: the pinned panel floats over the table and switches to the mini capsule mid-match](docs/media/demo.gif)
 
@@ -22,75 +19,76 @@ A free browser extension for Warframe's Portau card game. It reads the cards and
 
 ## Install
 
-Install the extension on the computer that runs the game. You need Chrome or Edge 116 or newer on Windows or macOS.
+Install the extension on the PC running Warframe. Requires Chrome or Edge 116 or newer (Windows or macOS).
 
-1. Download this repository (green **Code** button → **Download ZIP**) and unzip it.
-2. Open `chrome://extensions` in Chrome, or `edge://extensions` in Edge.
-3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and choose the **`extension`** folder.
-5. Click the Portau Assistant icon in the toolbar (pin it from the puzzle-piece menu if you can't see it).
+1. Download this repository (**Code → Download ZIP**) or grab the latest package from Releases, then unzip it.
+2. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
+3. Turn on **Developer mode** in the top right.
+4. Click **Load unpacked** and select the **`extension`** folder (or the unzipped release folder).
+5. Click the Portau Assistant icon in your toolbar (pin it from the puzzle-piece menu if hidden).
 
-## Use it
+## How to use
 
-1. In Warframe, set the display mode to **Borderless Fullscreen** or **Windowed**. Exclusive fullscreen can't be captured.
-2. Open Portau Assistant and click **Pick game window**. Choose the Warframe window in the browser's picker.
-3. Start a Portau match. When it's your turn, the assistant shows its suggested move:
-   - the headline action: **Play**, **Take Joker**, **Trade 1** or **Trade all**,
-   - for plays and Joker take-backs, an arrow on the full panel from your card to the target slot,
-   - your estimated win odds and the reason for the move (for example, “Stop your opponent from scoring 7 next turn”),
-   - a **Close Call** badge when the top two moves are almost equal, plus up to three alternatives.
-4. Click **Pin on top** to float the table over the game. Use **Mini capsule / Full panel** to switch size whenever you like.
-5. If something was misread, just click it:
-   - click a board slot to cycle empty / card / Joker,
-   - click a hand card to pick the right one (or lock a card you've already traded),
-   - click a score to type the right number (0–84).
+1. Set Warframe display mode to **Borderless Fullscreen** or **Windowed** (exclusive fullscreen cannot be captured).
+2. Open Portau Assistant, click **Pick game window** (or use the prompt button inside the main card), and select the Warframe window.
+3. Start a Portau match. On your turn, the assistant displays:
+   - the suggested action: **Play**, **Take Joker**, **Trade 1**, or **Trade all**,
+   - an arrow pointing from your card to the target board slot on the full panel,
+   - estimated win odds and a short reason (e.g., “Stop your opponent from scoring 7 next turn”),
+   - a **Close Call** badge with up to 3 alternatives when the top moves are nearly tied.
+4. Click **Pin on top** to float the assistant over Warframe, and toggle **Mini capsule / Full panel** anytime. Click **Stop sharing** in the top bar whenever you want to end screen sharing.
+5. Click anything to fix a misread — advice recalculates right away:
+   - **Board slot**: cycles empty / rank / Joker,
+   - **Hand card**: pick the right card (for your hand you can also toggle its trade lock),
+   - **Score box**: type a score from `0` to `84`.
 
-   The tip updates instantly.
-6. Turn on **Voice** to hear short tips when an on-device voice is available in the selected language. Leave **Auto-record** on to save a review when the match ends.
+The layout automatically handles **16:9, 16:10, and 21:9** aspect ratios with no resolution setup needed. Share the full game window so both hands, portraits, and scores remain visible.
 
-The assistant automatically adapts to **16:9, 16:10 and 21:9**. Share the full game window so the outermost cards, both portraits and both scores stay visible. The assistant ignores black bars and locates the table and the side controls independently.
+### Opponent modes & dealer book controls
 
-Choose the match strategy manually. **Dealer · Opening book** uses the offline book when the opening and subsequent cards match; no seed is displayed. **Player · General strategy** uses tactical analysis. **Tenno · Try to lose** is opt-in and off by default. Use it only with another consenting Tenno. It shows legal moves aiming for a loss, with no probability estimates or voice tips in this mode. The outcome still depends on the cards and on how the other player plays.
+Choose who you are playing in the bar above the table:
 
-If the dealer book has no matching move, a confirmed position still gets a labeled general recommendation. An unclear card, score or turn hides both kinds of advice until confirmed.
+- **Dealer (default):** Automatically matches the local opening book once a full `0:0` opening and first turn are visible (the manual Confirm button stays disabled until a valid opening is present). Click the book status pill to expand or hide expected score details. Click **Stop** to pause book advice while keeping tracking ready in the background — click **Resume** anytime to restore it mid-match. If the match diverges from the book, the assistant labels tips as **General estimate · off-book**.
+- **Player:** Uses general tactical estimation. If a finished match shows that your opponent was actually the House dealer while you were in Player or Try-to-lose mode, a banner offers a one-click switch back to Dealer mode.
+- **Tenno · Try to lose:** Opt-in and off by default, meant only for mutually agreed practice matches with another Tenno. Speaks suggested moves when Voice is enabled and prefers faster legal finishes without showing win odds (losing is not guaranteed).
 
-Each board slot can be empty, hold a Joker, or hold an ordinary card whose rank is fixed by the slot. The assistant combines the scores for all ordinary ranks on the board. It still reads individual ranks in both hands and waits when the image is unclear.
+### More menu & keyboard shortcuts
 
-If a single board slot previously read as an ordinary card now looks like a Joker, the assistant checks it again. Five consecutive fresh readings with at least 90% Joker confidence can correct the old value if the card counts and remaining moves are valid. An ordinary card you set manually is protected for that match.
+The top bar keeps primary actions front and center (**Pick / Switch window**, **Pause / Resume**, **Stop sharing**, **Pin on top**, **More ▾**). **Voice**, **Auto-record**, **Diagnostics**, **Save match**, **Link folder**, and **Export all** live inside **More ▾**.
 
-The assistant targets 20 frames per second and slows recognition under sustained load. During a match, two clear, matching frames can confirm a change. New matches, Joker or lock changes, and conflicting readings need additional checks.
+Your language, toggle preferences, mini-capsule state, opponent mode (excluding Try to lose), and window size/position are automatically remembered between sessions.
 
-When a play, trade or score change contradicts a tip, the assistant clears the tip and stops speaking. While confirming a change, it requests a fresh frame after roughly 150 ms without an update. Delivery depends on the browser and the shared window.
+While the assistant window or pinned window has focus, press:
 
-When supported, one worker captures and reads the latest frame while a second calculates the next move. The panel shows the confirmed cards immediately and discards pending tips when the position changes.
+- `C` — toggle Mini capsule / Full panel
+- `P` — pause or resume card reading
+- `V` — toggle Voice tips
 
-A single refresh arriving ahead of the normal stream no longer triggers a channel switch. The assistant attempts recovery if frames stop arriving. If stream transfer fails, capture continues in the window or through a backup video.
-
-Enable **Diagnostics** to see the capture method, channel switches, source and received frame rates, longest check interval, time spent drawing, reading cards and searching for a move, and time since the latest reading and confirmation. Total recognition time includes worker communication and excludes the move search. The source rate comes from browser track statistics when available. A rising confirmation age while readings continue means the position is still being checked.
+You can also assign or enable global shortcuts (`Alt+Shift+C`, `Alt+Shift+P`, `Alt+Shift+V`) under `chrome://extensions/shortcuts` (or `edge://extensions/shortcuts`) so they work even while Warframe has focus.
 
 ### Language
 
-The assistant starts in Simplified Chinese if your browser is set to Chinese, and in English otherwise. Switch with **EN / 中** in the top bar. The assistant remembers your choice and uses it for tips, voice prompts and new reviews.
+Starts in Simplified Chinese if your browser language is Chinese, or English otherwise. Use **EN / 中** in the header to switch; tips, voice prompts, and newly saved reviews follow your selection.
 
 ### Saved reviews
 
-With **Auto-record** on, a brief interruption near the end of a match saves a draft in the browser. When the result screen appears, the assistant updates the same review with the confirmed scores. Unconfirmed final scores and opponents stay unknown. If you start another match or stop sharing, the assistant also saves unfinished matches with at least three recorded steps.
+With **Auto-record** enabled, finished matches are saved automatically (if sharing stops or a new match begins mid-game, partial matches with at least 3 recorded steps are also preserved).
 
-The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** to download each review as `.md` or `.json`. If you use **Link folder**, the assistant writes both files to that folder when it finalizes the review. **Save match** creates a separate copy and downloads the `.md` immediately if no folder is linked.
+Browser storage keeps up to your latest 40 reviews. Expand **Edit cards and view reviews** to download individual `.md` or `.json` files, click **Export all** to back up every saved match in one JSON file, or click **Clear** (requires a second click within 3 seconds to prevent accidental deletion). When 35 or more reviews are stored without a linked folder, a reminder prompts you to back them up. Use **More ▾ → Link folder** to mirror every saved `.md` and `.json` file directly to disk without the 40-match browser cap.
 
-## Privacy
+## Privacy & safety
 
-- Everything runs on your computer. The extension makes no network requests and uses local `storage` for your reviews and language choice. Your browser asks you which window to share and which folder to write to if you choose to link one.
-- Screen frames are looked at in memory and thrown away. Screenshots are never saved.
-- It doesn't touch Warframe in any way: no memory reading, no file changes, no keyboard or mouse automation. You make every move yourself.
-- Use strategy assistance only where the rules and other participants allow it. The optional practice mode requires both players’ agreement.
+- Everything runs locally on your computer. The extension makes zero network requests and only requests `storage` permission to save preferences and recent reviews.
+- Screen frames are analyzed in memory and discarded immediately; no screenshots are stored.
+- Does not inspect Warframe memory, modify files, or automate mouse/keyboard input. You play every card yourself.
+- Use assistance only where game rules and participants allow.
 
-## Known limits
+## Troubleshooting & known limits
 
-- Automatic detection of whose turn it is and of the result screen was built with the Chinese game client. In other game languages, card and score reading should still work, but turn and result detection may be less reliable. Click a card or score to correct it.
-- **Pin on top** requires picture-in-picture support. If the button is disabled, use the regular assistant window.
-- After 1.2 seconds without a new frame, the assistant tries another capture method on the same share. It can switch sooner if the shared window responds but the active reader stalls. If backup video freezes, it rebuilds the direct reader. If the warning persists, make sure the game is visible and select its window again.
-- The odds are estimates. A win counts as 1, a draw as ½, and a loss as 0. An estimate of 50% can include a draw or a mix of wins and losses.
+- Turn-indicator and result-screen detection was tuned on the Simplified Chinese Warframe client. Card and score reading should still work in other client languages; click any score or card to correct turn/state if needed.
+- **Pin on top** requires browser Picture-in-Picture support. On unsupported setups, use the regular popup window.
+- Win percentages are estimates counting a win as 1, a draw as ½, and a loss as 0 (so `50%` can mean either a toss-up or a projected draw).
+- If advice seems stuck, open **More ▾ → Diagnostics**: if both the read age and confirmation age keep climbing, ensure Warframe is not minimized or in exclusive fullscreen, or click **Switch window**; if only the confirmation age climbs, move the cursor off your hand or wait for play animations to settle.
 
 ## For developers
 
@@ -98,32 +96,27 @@ The latest 40 reviews stay in the browser. Open **Edit cards and view reviews** 
 node tests/verify_all.mjs
 ```
 
-This runs offline with Node 22.7 or newer. It checks strategy, the examples in `tests/golden-vectors.json`, match tracking and review export, both languages, capture recovery, manual corrections, and the extension package.
+Requires Node 22.7 or newer. Runs offline checks covering strategy behavior, state transitions, localization dictionaries, review exports, capture recovery, and package integrity.
 
-With FFmpeg installed, run `node tests/vision.mjs` to check cards, scores, turns and results. The 16:10 and 21:9 tests rearrange the two demo screenshots into 1920×1200, 2560×1600, 2560×1080 and 3440×1440 frames. Both aspect ratios still need verification with native game captures.
+With FFmpeg installed, you can also run visual layout verification:
+
+```bash
+node tests/vision.mjs
+```
+
+Covers card, score, turn, and settlement reading across 16:9, 16:10, and 21:9 layouts (`1920×1200`, `2560×1600`, `2560×1080`, `3440×1440`).
 
 ```
-extension/            the extension you load in the browser
+extension/            browser extension source loaded unpacked
   manifest.json
-  _locales/           name and description for the browser's extension page (en, zh_CN)
+  _locales/           extension store/management strings (en, zh_CN)
   app.html, app.css, app.js, background.js
-  src/                recognition, rules, search, recorder, i18n
-  assets/             bundled recognition models
-tests/                regression tests and golden vectors
-docs/media/           screenshots and demo cover images
+  src/                vision, rules, search, dealer routes, recorder, i18n
+  assets/             bundled recognition models & dealer opening routes
+tests/                offline regression & vision test scripts
+docs/media/           demo GIF and panel screenshots
 ```
-
-Game logic and the golden vectors use stable internal identifiers. Everything the player reads goes through `extension/src/i18n.js`, so adding a language means adding one dictionary.
 
 ## Disclaimer
 
-Portau Assistant is an independent fan project. It is not affiliated with, endorsed by, or sponsored by Digital Extremes. Warframe is a trademark of Digital Extremes Ltd. Use it at your own discretion.
-
-## License
-
-[MIT](LICENSE) © 2026 SadWood
-
-
-## Acknowledgment
-
-Thanks to [Portau Lens](https://github.com/furyth666/portau-lens-public) for the reference work on dealer card order.
+Portau Assistant is an independent fan project. It is not affiliated with, endorsed by, or sponsored by Digital Extremes. Warframe is a trademark of Digital Extremes Ltd. Use at your own discretion.

@@ -16,16 +16,11 @@
       </div>
       <div class="controls">
         <button id="btn-share" class="btn primary" type="button" data-i18n="btn.share"></button>
-        <button id="btn-toggle" class="btn" type="button" data-i18n="btn.pause" disabled></button>
+        <button id="btn-toggle" class="btn" type="button" data-i18n="btn.pause" data-i18n-title="btn.toggleTitle" disabled></button>
+        <button id="btn-stop-share" class="btn hidden" type="button" data-i18n="btn.stopShare"></button>
         <button id="btn-pip" class="btn" type="button" data-i18n="btn.pip"></button>
-        <button id="btn-compact" class="btn" type="button" aria-pressed="false" data-i18n="btn.compact"></button>
-        <button id="btn-save" class="btn" type="button" data-i18n="btn.save"></button>
-        <button id="btn-bind-dir" class="btn hidden" type="button" data-i18n="btn.bindDir" data-i18n-title="btn.bindDirTitle"></button>
-        <div class="switches-group">
-          <label class="switch">
-            <input id="chk-diagnostics" type="checkbox" />
-            <span data-i18n="sw.diagnostics"></span>
-          </label>
+        <button id="btn-more" class="btn" type="button" popovertarget="more-menu" data-i18n="btn.more"></button>
+        <div id="more-menu" popover="auto" class="more-menu">
           <label class="switch" data-i18n-title="sw.voiceTitle">
             <input id="chk-voice" type="checkbox" />
             <span data-i18n="sw.voice"></span>
@@ -34,6 +29,16 @@
             <input id="chk-autorecord" type="checkbox" checked />
             <span data-i18n="sw.autorecord"></span>
           </label>
+          <label class="switch">
+            <input id="chk-diagnostics" type="checkbox" />
+            <span data-i18n="sw.diagnostics"></span>
+          </label>
+          <hr class="menu-sep" />
+          <div class="more-menu-actions">
+            <button id="btn-save" class="btn btn-sm" type="button" data-i18n="btn.save"></button>
+            <button id="btn-bind-dir" class="btn btn-sm hidden" type="button" data-i18n="btn.bindDir" data-i18n-title="btn.bindDirTitle"></button>
+            <button id="btn-menu-export-all" class="btn btn-sm" type="button" data-i18n="records.exportAll"></button>
+          </div>
         </div>
       </div>
     </header>
@@ -42,16 +47,28 @@
       <div class="stage-topbar">
         <div id="status-bar" class="status-bar"></div>
         <div id="dealer-route-panel" class="route-inline">
-          <span id="dealer-route-status" class="pill pill-route" role="status"></span>
+          <button id="dealer-route-status" class="pill pill-route pill-btn" type="button" aria-expanded="false"></button>
           <button id="dealer-route-start" class="btn btn-xs" type="button"></button>
           <button id="dealer-route-stop" class="btn btn-xs" type="button"></button>
         </div>
-        <select id="strategy-mode" data-i18n-aria="strategy.label" autocomplete="off">
-          <option value="houseBook" data-i18n="strategy.houseBook" selected></option>
-          <option value="player" data-i18n="strategy.player"></option>
-          <option value="yield" data-i18n="sw.yield"></option>
-        </select>
+        <label class="opponent-mode" data-i18n-title="strategy.label">
+          <span data-i18n="mode.label"></span>
+          <select id="strategy-mode" data-i18n-aria="strategy.label" autocomplete="off">
+            <option value="houseBook" data-i18n="strategy.houseBook" selected></option>
+            <option value="player" data-i18n="strategy.player"></option>
+            <option value="yield" data-i18n="sw.yield"></option>
+          </select>
+        </label>
         <button id="btn-stage-compact" class="btn btn-sm stage-compact-btn" type="button" aria-pressed="false" data-i18n="btn.compact" data-i18n-title="btn.compactTitle"></button>
+      </div>
+
+      <div id="dealer-route-detail" class="stage-detail" hidden></div>
+      <div id="mode-hint" class="mode-hint hidden" role="status">
+        <span id="mode-hint-text"></span>
+        <div class="mode-hint-actions">
+          <button id="btn-switch-dealer" class="btn btn-xs primary" type="button" data-i18n="hint.switchDealer"></button>
+          <button id="btn-dismiss-mode-hint" class="btn btn-xs" type="button" data-i18n-aria="hint.dismiss">&times;</button>
+        </div>
       </div>
 
       <div id="live-diagnostics" hidden></div>
@@ -71,6 +88,7 @@
             </div>
             <div id="compact-hand-strip" class="compact-hand-strip" data-i18n-aria="table.oursChipsAria"></div>
             <p id="hero-sub" class="hero-sub"></p>
+            <button id="hero-cta" class="btn primary hero-cta" type="button" data-i18n="btn.share"></button>
           </div>
           <div id="hero-win-box" class="hero-win-box hidden">
             <span class="win-caption" data-i18n="hero.winCaption"></span>
@@ -143,8 +161,12 @@
         <div class="records-section">
           <div class="records-head">
             <strong id="records-heading" data-i18n="records.heading"></strong>
-            <button id="btn-clear-records" class="btn btn-sm" type="button" data-i18n="records.clear"></button>
+            <div class="records-head-actions">
+              <button id="btn-export-all" class="btn btn-sm" type="button" data-i18n="records.exportAll"></button>
+              <button id="btn-clear-records" class="btn btn-sm" type="button" data-i18n="records.clear"></button>
+            </div>
           </div>
+          <div id="records-cap-warn" class="records-cap-warn hidden"></div>
           <div id="records-list" class="records-list"></div>
         </div>
       </div>

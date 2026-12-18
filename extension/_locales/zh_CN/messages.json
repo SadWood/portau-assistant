@@ -10,5 +10,17 @@
   "actionTitle": {
     "message": "打开波陶助手",
     "description": "工具栏图标提示"
+  },
+  "cmdCompactDesc": {
+    "message": "切换极简胶囊",
+    "description": "切换极简胶囊模式的快捷键说明"
+  },
+  "cmdPauseDesc": {
+    "message": "暂停或继续识别",
+    "description": "暂停或继续自动识牌的快捷键说明"
+  },
+  "cmdVoiceDesc": {
+    "message": "开关语音播报",
+    "description": "切换语音播报的快捷键说明"
   }
 }

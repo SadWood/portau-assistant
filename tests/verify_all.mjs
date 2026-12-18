@@ -605,7 +605,7 @@ function testI18n() {
   };
   applyStatic(fakeRoot, "en");
   assert.equal(els.text.textContent, "Linked: Reviews");
-  assert.equal(els.title.title, "Switch between mini capsule and full panel");
+  assert.equal(els.title.title, "Switch between mini capsule and full panel (C)");
   assert.equal(els.aria.attrs["aria-label"], "Close card picker");
   assert.equal(els.ph.attrs.placeholder, "Auto if empty");
   applyStatic(fakeRoot, "zh-CN");
@@ -762,7 +762,8 @@ function testExtensionIntegrity() {
   assert.equal(manifest.default_locale, "en");
   assert.deepEqual(manifest.permissions, ["storage"], "extension must only ask for storage");
   assert.ok(manifest.background?.service_worker);
-  for (const field of [manifest.name, manifest.description, manifest.action?.default_title]) {
+  const cmdDescs = Object.values(manifest.commands ?? {}).map((c) => c.description);
+  for (const field of [manifest.name, manifest.description, manifest.action?.default_title, ...cmdDescs]) {
     assert.match(field, /^__MSG_\w+__$/, `manifest field must use a locale message: ${field}`);
     for (const dir of ["en", "zh_CN"]) {
       const messages = JSON.parse(fs.readFileSync(path.join(EXT_ROOT, "_locales", dir, "messages.json"), "utf8"));
@@ -799,7 +800,7 @@ function testExtensionIntegrity() {
   for (const f of scripts) execFileSync(process.execPath, ["--check", f]);
 
   const html = fs.readFileSync(path.join(EXT_ROOT, "app.html"), "utf8");
-  for (const id of ["btn-compact", "btn-stage-compact", "btn-bind-dir", "btn-lang", "chk-voice", "chk-autorecord", "compact-hand-strip", "hero-reason", "hero-tie", "card-popover"]) {
+  for (const id of ["btn-more", "more-menu", "btn-stop-share", "btn-stage-compact", "btn-bind-dir", "btn-lang", "chk-voice", "chk-autorecord", "hero-cta", "btn-export-all", "dealer-route-detail", "mode-hint", "compact-hand-strip", "hero-reason", "hero-tie", "card-popover"]) {
     assert.ok(html.includes(`id="${id}"`), `app.html missing #${id}`);
   }
   assert.ok(html.includes('<html lang="en">'));

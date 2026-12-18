@@ -10,5 +10,17 @@
   "actionTitle": {
     "message": "Open Portau Assistant",
     "description": "Toolbar icon tooltip"
+  },
+  "cmdCompactDesc": {
+    "message": "Toggle mini capsule",
+    "description": "Shortcut description for toggling compact mode"
+  },
+  "cmdPauseDesc": {
+    "message": "Pause or resume recognition",
+    "description": "Shortcut description for pausing or resuming recognition"
+  },
+  "cmdVoiceDesc": {
+    "message": "Toggle voice readout",
+    "description": "Shortcut description for toggling voice readout"
   }
 }

@@ -247,6 +247,8 @@ function onLanguageChanged() {
   closeCardPopover();
   applyAllStatic();
   renderStatus();
+  dealerRoutes?.paint();
+  renderModeHint();
   updateDiagnostics();
   renderVisualBoard(lastBoardArgs ?? {});
   renderRecordsList();
@@ -268,6 +270,115 @@ let lastSpokenSig = null;
 let boundDirHandle = null;
 let activePickerTarget = null;
 let editingScoreSide = null;
+let modeHintMode = null;
+let clearConfirmTimer = null;
+let clearConfirmCount = null;
+
+function renderModeHint() {
+  const box = $("mode-hint");
+  if (!box) return;
+  if (!modeHintMode) {
+    box.classList.add("hidden");
+    return;
+  }
+  const modeText = tr(modeHintMode === "yield" ? "sw.yield" : "strategy.player");
+  const textEl = $("mode-hint-text");
+  if (textEl) textEl.textContent = tr("hint.houseDetected", { mode: modeText });
+  bindText("btn-switch-dealer", "hint.switchDealer");
+  box.classList.remove("hidden");
+}
+
+function maybeShowHouseModeHint(opponentName) {
+  if (opponentName === "house" && strategyMode !== "houseBook") {
+    modeHintMode = strategyMode;
+    renderModeHint();
+  }
+}
+
+function hideModeHint() {
+  modeHintMode = null;
+  renderModeHint();
+}
+
+function resetClearConfirm() {
+  if (clearConfirmTimer !== null) {
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+  }
+  clearConfirmCount = null;
+  const btn = $("btn-clear-records");
+  if (btn) {
+    btn.classList.remove("is-danger");
+    bindText("btn-clear-records", "records.clear");
+  }
+}
+
+const UI_PREFS_KEY = "portau_ui_prefs_v1";
+const STRATEGY_MODE_KEY = "portau_strategy_mode_v1";
+const DEFAULT_UI_PREFS = { voice: false, autorecord: true, diagnostics: false, compact: false };
+
+async function loadUiPrefs() {
+  try {
+    let raw = null;
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([UI_PREFS_KEY]);
+      raw = res?.[UI_PREFS_KEY] ?? null;
+    } else {
+      raw = JSON.parse(localStorage.getItem(UI_PREFS_KEY) || "null");
+    }
+    if (!raw || typeof raw !== "object") return { ...DEFAULT_UI_PREFS };
+    return {
+      voice: typeof raw.voice === "boolean" ? raw.voice : DEFAULT_UI_PREFS.voice,
+      autorecord: typeof raw.autorecord === "boolean" ? raw.autorecord : DEFAULT_UI_PREFS.autorecord,
+      diagnostics: typeof raw.diagnostics === "boolean" ? raw.diagnostics : DEFAULT_UI_PREFS.diagnostics,
+      compact: typeof raw.compact === "boolean" ? raw.compact : DEFAULT_UI_PREFS.compact,
+    };
+  } catch {
+    return { ...DEFAULT_UI_PREFS };
+  }
+}
+
+function saveUiPrefs() {
+  const prefs = {
+    voice: Boolean($("chk-voice")?.checked),
+    autorecord: Boolean($("chk-autorecord")?.checked),
+    diagnostics: Boolean($("chk-diagnostics")?.checked),
+    compact: Boolean(isCompactMode),
+  };
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      Promise.resolve(chrome.storage.local.set({ [UI_PREFS_KEY]: prefs })).catch(() => {});
+    } else {
+      localStorage.setItem(UI_PREFS_KEY, JSON.stringify(prefs));
+    }
+  } catch {}
+}
+
+async function loadStrategyModePref() {
+  try {
+    let saved = null;
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      const res = await chrome.storage.local.get([STRATEGY_MODE_KEY]);
+      saved = res?.[STRATEGY_MODE_KEY] ?? null;
+    } else {
+      saved = localStorage.getItem(STRATEGY_MODE_KEY);
+    }
+    return saved === "houseBook" || saved === "player" ? saved : "houseBook";
+  } catch {
+    return "houseBook";
+  }
+}
+
+function saveStrategyModePref(mode) {
+  if (mode !== "houseBook" && mode !== "player") return;
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      Promise.resolve(chrome.storage.local.set({ [STRATEGY_MODE_KEY]: mode })).catch(() => {});
+    } else {
+      localStorage.setItem(STRATEGY_MODE_KEY, mode);
+    }
+  } catch {}
+}
 
 const handOptions = ["?", ...RANKS, "Joker"];
 const STORAGE_KEY = "portau_saved_matches_v1";
@@ -496,6 +607,7 @@ async function bindLocalDirectory() {
     }
     if ($("records-heading")) bindText("records-heading", "records.headingDir", { name: handle.name });
     setStatus(msg("status.dirBound", { name: handle.name }));
+    await renderRecordsList();
   } catch (err) {
     if (err?.name !== "AbortError") {
       setStatus(msg("status.dirFail", { err: err?.message ?? String(err) }));
@@ -575,20 +687,68 @@ async function flushInterruptedMatch() {
   }
 }
 
+async function exportAllMatches() {
+  try {
+    const list = await loadSavedMatches();
+    if (!list.length) return;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    const items = list.map((item) => {
+      let report = item.jsonText;
+      if (typeof item.jsonText === "string") {
+        try { report = JSON.parse(item.jsonText); } catch {}
+      }
+      return {
+        stem: item.stem,
+        outcome: item.outcome,
+        opponentName: item.opponentName,
+        ourScore: item.ourScore,
+        theirScore: item.theirScore,
+        steps: item.steps,
+        savedAt: item.savedAt,
+        markdown: item.markdownText,
+        report,
+      };
+    });
+    const filename = `portau-reviews-${stamp}.json`;
+    downloadFile(filename, JSON.stringify({ exportedAt: now.toISOString(), items }, null, 2), "application/json;charset=utf-8");
+    setStatus(msg("status.exportedAll", { n: items.length, file: filename }));
+  } catch (err) {
+    setStatus(msg("status.saveFail", { err: err.message }));
+  }
+}
+
 async function renderRecordsList() {
+  resetClearConfirm();
   const el = $("records-list");
   if (!el) return;
+  const setEmptyState = (empty) => {
+    for (const id of ["btn-export-all", "btn-menu-export-all", "btn-clear-records"]) {
+      const b = $(id);
+      if (b) b.disabled = empty;
+    }
+  };
   let list;
   try {
     list = await loadSavedMatches();
   } catch (err) {
     el.textContent = tr("records.loadFail", { err: err.message });
+    setEmptyState(true);
     return;
+  }
+  const capWarn = $("records-cap-warn");
+  if (capWarn) {
+    const showCapWarn = list.length >= 35 && !boundDirHandle;
+    capWarn.classList.toggle("hidden", !showCapWarn);
+    capWarn.textContent = showCapWarn ? tr("records.capWarn", { n: list.length }) : "";
   }
   if (!list.length) {
     el.textContent = tr("records.empty");
+    setEmptyState(true);
     return;
   }
+  setEmptyState(false);
   el.innerHTML = "";
   const outcomeName = (o) => tr(`records.${["win", "loss", "tie"].includes(o) ? o : "unfinished"}`);
   for (const item of list) {
@@ -653,16 +813,14 @@ function closeCardPopover() {
   }
 }
 
-function setCompactMode(next) {
+function setCompactMode(next, { persist = true } = {}) {
   isCompactMode = Boolean(next);
   const stage = $("board-stage");
   if (stage) stage.classList.toggle("is-compact", isCompactMode);
-  for (const id of ["btn-compact", "btn-stage-compact"]) {
-    const btn = $(id);
-    if (btn) {
-      bindText(id, isCompactMode ? "btn.full" : "btn.compact");
-      btn.setAttribute("aria-pressed", String(isCompactMode));
-    }
+  const btn = $("btn-stage-compact");
+  if (btn) {
+    bindText("btn-stage-compact", isCompactMode ? "btn.full" : "btn.compact");
+    btn.setAttribute("aria-pressed", String(isCompactMode));
   }
   if (isCompactMode) {
     closeCardPopover();
@@ -674,6 +832,7 @@ function setCompactMode(next) {
   if (!isCompactMode) {
     redrawConnector();
   }
+  if (persist) saveUiPrefs();
 }
 
 function ensureEditableReading() {
@@ -1092,6 +1251,13 @@ function renderVisualBoard(args) {
   const subEl = $("hero-sub");
   const winBox = $("hero-win-box");
   const altsEl = $("hero-alts");
+  const ctaEl = $("hero-cta");
+  if (ctaEl) {
+    const idleKey = args.bannerTitle?.key;
+    const activeStream = typeof mediaStream !== "undefined" ? mediaStream : null;
+    const showCta = !activeStream && !topOption && !searching && (!args.bannerTitle || idleKey === "status.ended" || idleKey === "hero.idleTitle");
+    ctaEl.classList.toggle("hidden", !showCta);
+  }
 
   const boardArr = reading?.board ?? Array(13).fill(".");
   const oppArr = reading?.theirs ?? Array(4).fill("?");
@@ -1247,8 +1413,9 @@ function renderVisualBoard(args) {
   for (let i = 0; i < 4; i++) {
     const c = oppArr[i];
     const tile = doc.createElement("div");
-    tile.className = `card-tile opp-card ${c === "?" ? "card-unknown" : c === "Joker" ? "card-joker" : "card-normal"}`;
-    tile.textContent = tileLabel(c, lang);
+    const isPlaceholder = !reading && c === "?";
+    tile.className = `card-tile opp-card ${isPlaceholder ? "card-placeholder" : c === "?" ? "card-unknown" : c === "Joker" ? "card-joker" : "card-normal"}`;
+    tile.textContent = isPlaceholder ? "\u2013" : tileLabel(c, lang);
     tile.title = tr("tile.opp", { n: i + 1 });
     tile.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -1310,8 +1477,9 @@ function renderVisualBoard(args) {
   for (let i = 0; i < 4; i++) {
     const c = ourArr[i];
     const tile = doc.createElement("div");
-    tile.className = `card-tile our-card ${c === "?" ? "card-unknown" : c === "Joker" ? "card-joker" : "card-normal"}`;
-    tile.textContent = tileLabel(c, lang);
+    const isPlaceholder = !reading && c === "?";
+    tile.className = `card-tile our-card ${isPlaceholder ? "card-placeholder" : c === "?" ? "card-unknown" : c === "Joker" ? "card-joker" : "card-normal"}`;
+    tile.textContent = isPlaceholder ? "\u2013" : tileLabel(c, lang);
     tile.title = tr("tile.our", { n: i + 1 });
     if (lockedSlots.has(i)) {
       tile.classList.add("card-locked");
@@ -1766,6 +1934,7 @@ async function pollOnce() {
         lastSpokenSig = null;
 
         const settlementInfo = recorder.mergeSettlement(meta.settlement);
+        if (typeof maybeShowHouseModeHint === "function") maybeShowHouseModeHint(settlementInfo.opponentName);
         const heroTitle = settlementTitle(settlementInfo.outcome, settlementInfo.opponentName, settlementInfo.ourScore, settlementInfo.theirScore);
         const settleSig = `${settlementInfo.outcome}|${settlementInfo.ourScore}:${settlementInfo.theirScore}|${settlementInfo.opponentName}`;
 
@@ -1981,6 +2150,7 @@ async function pollOnce() {
     acceptedMeta = meta;
     lastReading = reading;
     if (recorder.startsTrajectory(reading, outcome.isNewMatch)) {
+      if (typeof hideModeHint === "function") hideModeHint();
       dealerRoutes?.reset();
       latchedAdvice = null;
       lastSpokenSig = null;
@@ -2128,6 +2298,7 @@ function stopCapture() {
   const video = $("capture-video");
   if (video) video.srcObject = null;
   $("btn-toggle").disabled = true;
+  $("btn-stop-share")?.classList.add("hidden");
   bindText("btn-share", "btn.share");
 }
 
@@ -2175,6 +2346,7 @@ async function startCapture() {
     });
 
     $("btn-toggle").disabled = false;
+    $("btn-stop-share")?.classList.remove("hidden");
     bindText("btn-toggle", "btn.pause");
     bindText("btn-share", "btn.shareSwitch");
     showUnavailable(msg("status.connected"));
@@ -2214,6 +2386,7 @@ async function togglePiP() {
     bindText("btn-pip", "btn.pipRestore");
     applyAllStatic();
     pip.addEventListener("resize", redrawConnector);
+    pip.addEventListener("keydown", onWindowKeyDown);
     pip.addEventListener("blur", () => {
       closeCardPopover();
       pip.document.querySelector(".inline-score-input")?.blur();
@@ -2236,10 +2409,60 @@ async function togglePiP() {
   }
 }
 
+function handleShortcutCommand(command) {
+  if (command === "toggle-compact") {
+    setCompactMode(!isCompactMode);
+  } else if (command === "toggle-pause") {
+    const btn = $("btn-toggle");
+    if (btn && !btn.disabled) btn.click();
+  } else if (command === "toggle-voice") {
+    const chk = $("chk-voice");
+    if (chk) {
+      chk.checked = !chk.checked;
+      chk.dispatchEvent(new Event("change"));
+    }
+  }
+}
+
+function onWindowKeyDown(ev) {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const target = ev.target;
+  if (target && (target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName))) return;
+  const k = ev.key?.toLowerCase();
+  if (k === "c") {
+    ev.preventDefault();
+    handleShortcutCommand("toggle-compact");
+  } else if (k === "p") {
+    ev.preventDefault();
+    handleShortcutCommand("toggle-pause");
+  } else if (k === "v") {
+    ev.preventDefault();
+    handleShortcutCommand("toggle-voice");
+  }
+}
+
+function closeMoreMenu() {
+  const menu = $("more-menu");
+  if (!menu) return;
+  if (typeof menu.hidePopover === "function") {
+    try {
+      if (menu.matches(":popover-open")) menu.hidePopover();
+    } catch {}
+  }
+}
+
 async function init() {
-  await initLang();
+  const [, savedMode, uiPrefs] = await Promise.all([initLang(), loadStrategyModePref(), loadUiPrefs()]);
+  strategyMode = savedMode;
   initManualPickers();
   applyAllStatic();
+  if ($("chk-voice")) $("chk-voice").checked = uiPrefs.voice;
+  if ($("chk-autorecord")) $("chk-autorecord").checked = uiPrefs.autorecord;
+  if ($("chk-diagnostics")) {
+    $("chk-diagnostics").checked = uiPrefs.diagnostics;
+    $("live-diagnostics").hidden = !uiPrefs.diagnostics;
+  }
+  if (uiPrefs.compact) setCompactMode(true, { persist: false });
   setStatus(msg("status.initial"));
   renderVisualBoard({});
   await renderRecordsList();
@@ -2285,6 +2508,11 @@ async function init() {
   }
 
   $("btn-share").addEventListener("click", startCapture);
+  $("hero-cta")?.addEventListener("click", startCapture);
+  $("btn-stop-share")?.addEventListener("click", () => {
+    stopCapture();
+    showUnavailable(msg("status.ended"));
+  });
   $("btn-toggle").addEventListener("click", () => {
     isPaused = !isPaused;
     if (isPaused) {
@@ -2302,11 +2530,15 @@ async function init() {
     $("live-diagnostics").hidden = !ev.target.checked;
     updateDiagnostics();
     syncPipWindowSize();
+    saveUiPrefs();
   });
+  $("chk-autorecord")?.addEventListener("change", () => saveUiPrefs());
   $("btn-pip").addEventListener("click", togglePiP);
-  $("btn-compact").addEventListener("click", () => setCompactMode(!isCompactMode));
   $("btn-stage-compact").addEventListener("click", () => setCompactMode(!isCompactMode));
-  $("btn-bind-dir")?.addEventListener("click", bindLocalDirectory);
+  $("btn-bind-dir")?.addEventListener("click", async () => {
+    closeMoreMenu();
+    await bindLocalDirectory();
+  });
 
   dealerRoutes = setupDealerRoutePanel({ getNode: $, getLang,
     getFrame: () => certifiedDealerFrame && !automaticInvalid && !isPaused ? routeFrame(acceptedRead, acceptedMeta) : null,
@@ -2327,6 +2559,8 @@ async function init() {
     const next = ev.target.value;
     if (!["houseBook", "player", "yield"].includes(next) || strategyMode === next) return;
     strategyMode = next;
+    saveStrategyModePref(next);
+    hideModeHint();
     dealerRoutes?.setEnabled(next === "houseBook");
     cancelSearch();
     latchedAdvice = null;
@@ -2346,8 +2580,16 @@ async function init() {
       renderVisualBoard({ reading, ourScore: meta?.ourScore, theirScore: meta?.theirScore, turn: meta?.turn });
     }
   });
+  $("btn-switch-dealer")?.addEventListener("click", () => {
+    const sel = $("strategy-mode");
+    if (!sel) return;
+    sel.value = "houseBook";
+    sel.dispatchEvent(new Event("change"));
+  });
+  $("btn-dismiss-mode-hint")?.addEventListener("click", () => hideModeHint());
 
   $("chk-voice")?.addEventListener("change", (ev) => {
+    saveUiPrefs();
     if (!ev.target.checked) {
       lastSpokenSig = null;
       try { window.speechSynthesis?.cancel(); } catch {}
@@ -2391,6 +2633,7 @@ async function init() {
   }
 
   $("btn-save").addEventListener("click", async () => {
+    closeMoreMenu();
     try {
       const saved = await persistMatchReport("manual");
       if (saved.syncedDirName) {
@@ -2433,14 +2676,40 @@ async function init() {
     commitInteractiveEdit(msg("edit.manualCalc"), locked);
   });
 
+  $("btn-export-all")?.addEventListener("click", exportAllMatches);
+  $("btn-menu-export-all")?.addEventListener("click", () => {
+    closeMoreMenu();
+    void exportAllMatches();
+  });
+
   $("btn-clear-records").addEventListener("click", async () => {
     try {
+      if (clearConfirmCount === null) {
+        const list = await loadSavedMatches();
+        if (!list.length) return;
+        clearConfirmCount = list.length;
+        $("btn-clear-records")?.classList.add("is-danger");
+        bindText("btn-clear-records", "records.clearConfirm", { n: clearConfirmCount });
+        clearConfirmTimer = setTimeout(resetClearConfirm, 3000);
+        return;
+      }
+      resetClearConfirm();
       await queueReportWrite(() => storeSavedMatches([]));
       await renderRecordsList();
     } catch (err) {
+      resetClearConfirm();
       setStatus(msg("status.saveFail", { err: err.message }));
     }
   });
+
+  document.addEventListener("keydown", onWindowKeyDown);
+  if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((message) => {
+      if (message?.type === "portau-command" && message.command) {
+        handleShortcutCommand(message.command);
+      }
+    });
+  }
 }
 
 init();
