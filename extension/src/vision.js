@@ -44,6 +44,8 @@ export function drawSourceRGBA(source) {
     capCanvas.width = w;
     capCanvas.height = h;
   }
+  capCtx.imageSmoothingEnabled = true;
+  capCtx.imageSmoothingQuality = "high";
   capCtx.drawImage(source, 0, 0, w, h);
   return { rgba: capCtx.getImageData(0, 0, w, h).data, w, h };
 }

@@ -273,6 +273,8 @@ export function fuseMetaReadings(metas) {
     theirScore: stableInt(metas.map((m) => m.theirScore)),
     turn: stableTurn(metas.map((m) => m.turn)),
     settlement: inGame ? null : stableSettlement(metas.map((m) => m.settlement ?? null)),
+    hasTradeBtn: metas.filter((m) => m.hasTradeBtn === true).length >= minReq,
+    hasSingleTradeZone: !(metas.filter((m) => m.hasSingleTradeZone === false).length >= minReq),
   };
 }
 
@@ -355,14 +357,23 @@ export function recoverSameMatchBoardRanks(reading, boardEmptyProbs, boardJokerP
   return changed ? { ...reading, board: nextBoard } : reading;
 }
 
-export function recoverSameMatchHandRanks(reading, ourProbs, currPatches, prevSnapshot, meta) {
+export function recoverSameMatchHandRanks(
+  reading,
+  ourProbs,
+  currPatches,
+  prevSnapshot,
+  meta,
+  theirProbs = null,
+  currTheirPatches = null
+) {
   if (
-    !prevSnapshot?.reading?.ours ||
-    prevSnapshot.reading.ours.length !== 4 ||
+    !prevSnapshot?.reading ||
     !meta?.inGame ||
     !reading?.ours ||
+    !reading?.theirs ||
     reading.ours.length !== 4 ||
-    !reading.ours.includes("?")
+    reading.theirs.length !== 4 ||
+    (!reading.ours.includes("?") && !reading.theirs.includes("?"))
   ) {
     return reading;
   }
@@ -378,10 +389,6 @@ export function recoverSameMatchHandRanks(reading, ourProbs, currPatches, prevSn
     (prevSnapshot.theirScore != null && meta.theirScore != null && prevSnapshot.theirScore - meta.theirScore >= 5);
   if (scoresShrankSharply) return reading;
 
-  if (meta.ourScore !== null && prevSnapshot.ourScore !== null && meta.ourScore !== prevSnapshot.ourScore) {
-    return reading;
-  }
-
   for (let s = 0; s < 13; s++) {
     const curr = reading.board?.[s];
     const prev = prevSnapshot.reading.board?.[s];
@@ -389,49 +396,67 @@ export function recoverSameMatchHandRanks(reading, ourProbs, currPatches, prevSn
   }
 
   const counts = new Map();
-  for (const c of [...(reading.board ?? []), ...reading.ours, ...(reading.theirs ?? [])]) {
+  for (const c of [...(reading.board ?? []), ...reading.ours, ...reading.theirs]) {
     if (c !== "." && c !== "?" && c !== "*" && c !== "Joker") {
       counts.set(c, (counts.get(c) ?? 0) + 1);
     }
   }
-  let jokerCount = [...(reading.board ?? []), ...reading.ours, ...(reading.theirs ?? [])]
+  let jokerCount = [...(reading.board ?? []), ...reading.ours, ...reading.theirs]
     .filter((c) => c === "*" || c === "Joker").length;
 
-  let changed = false;
-  const nextOurs = reading.ours.slice();
-  for (let i = 0; i < 4; i++) {
-    if (nextOurs[i] !== "?") continue;
-    const prevRank = prevSnapshot.reading.ours[i];
-    if (!prevRank || prevRank === "?") continue;
-    if (prevRank === "Joker" ? jokerCount >= 4 : (counts.get(prevRank) ?? 0) >= 4) continue;
+  const tryRecoverSide = (currHand, prevHand, probs, patches, prevPatches) => {
+    let sideChanged = false;
+    const nextHand = currHand.slice();
+    for (let i = 0; i < 4; i++) {
+      if (nextHand[i] !== "?") continue;
+      const prevRank = prevHand?.[i];
+      if (!prevRank || prevRank === "?") continue;
+      if (prevRank === "Joker" ? jokerCount >= 4 : (counts.get(prevRank) ?? 0) >= 4) continue;
 
-    const patchMatch =
-      prevSnapshot.ourPatches?.[i]?.length > 0 &&
-      currPatches?.[i]?.length === prevSnapshot.ourPatches[i].length &&
-      cardPatchL1Diff(prevSnapshot.ourPatches[i], currPatches[i]) < 0.035;
+      const patchMatch =
+        prevPatches?.[i]?.length > 0 &&
+        patches?.[i]?.length === prevPatches[i].length &&
+        cardPatchL1Diff(prevPatches[i], patches[i]) < 0.035;
 
-    let probMatch = false;
-    const p = ourProbs?.[i];
-    if (p && p.length >= 15 && p[14] < 0.35) {
-      const cls = prevRank === "Joker" ? 13 : RANKS.indexOf(prevRank);
-      if (cls >= 0) {
-        let maxOther = 0;
-        for (let c = 0; c < 14; c++) {
-          if (c !== cls && p[c] > maxOther) maxOther = p[c];
+      let probMatch = false;
+      const p = probs?.[i];
+      if (p && p.length >= 15 && p[14] < 0.35) {
+        const cls = prevRank === "Joker" ? 13 : RANKS.indexOf(prevRank);
+        if (cls >= 0) {
+          let maxOther = 0;
+          for (let c = 0; c < 14; c++) {
+            if (c !== cls && p[c] > maxOther) maxOther = p[c];
+          }
+          if (p[cls] >= 0.45 && p[cls] - maxOther >= 0.15) probMatch = true;
         }
-        if (p[cls] >= 0.45 && p[cls] - maxOther >= 0.15) probMatch = true;
+      }
+
+      if (patchMatch || probMatch) {
+        nextHand[i] = prevRank;
+        if (prevRank === "Joker") jokerCount++;
+        else counts.set(prevRank, (counts.get(prevRank) ?? 0) + 1);
+        sideChanged = true;
       }
     }
+    return sideChanged ? nextHand : currHand;
+  };
 
-    if (patchMatch || probMatch) {
-      nextOurs[i] = prevRank;
-      if (prevRank === "Joker") jokerCount++;
-      else counts.set(prevRank, (counts.get(prevRank) ?? 0) + 1);
-      changed = true;
-    }
+  let nextOurs = reading.ours;
+  const ourScoreUnchanged = meta.ourScore == null || prevSnapshot.ourScore == null || meta.ourScore === prevSnapshot.ourScore;
+  const ourTurnTradeAll = prevSnapshot.turn === "ours" && meta.turn === "theirs";
+  if (reading.ours.includes("?") && prevSnapshot.reading.ours?.length === 4 && ourScoreUnchanged && !ourTurnTradeAll) {
+    nextOurs = tryRecoverSide(reading.ours, prevSnapshot.reading.ours, ourProbs, currPatches, prevSnapshot.ourPatches);
   }
 
-  return changed ? { ...reading, ours: nextOurs } : reading;
+  let nextTheirs = reading.theirs;
+  const theirScoreUnchanged = meta.theirScore == null || prevSnapshot.theirScore == null || meta.theirScore === prevSnapshot.theirScore;
+  const theirTurnTradeAll = prevSnapshot.turn === "theirs" && meta.turn === "ours";
+  if (reading.theirs.includes("?") && prevSnapshot.reading.theirs?.length === 4 && theirScoreUnchanged && !theirTurnTradeAll) {
+    nextTheirs = tryRecoverSide(reading.theirs, prevSnapshot.reading.theirs, theirProbs, currTheirPatches, prevSnapshot.theirPatches);
+  }
+
+  if (nextOurs === reading.ours && nextTheirs === reading.theirs) return reading;
+  return { ...reading, ours: nextOurs, theirs: nextTheirs };
 }
 
 export function resolveMetaScoresWithPrior(meta, rawMetas, reading, prevSnapshot) {
@@ -500,6 +525,7 @@ export class MatchStateMachine {
     this.lockedSlots = new Set();
     this.oursTradesThisTurn = 0;
     this.oursTradesThisMatch = 0;
+    this.midTurnLockUncertain = false;
     this.lastWarning = null;
     this.lastWarningSpec = null;
   }
@@ -515,9 +541,16 @@ export class MatchStateMachine {
     }
     this.lockedSlots = new Set(slots);
     this.oursTradesThisTurn = slots.size;
+    this.midTurnLockUncertain = false;
     const prev = this.lastCommitted;
     const sameHand = prev && reading.ours.every((card, i) => card === prev.reading.ours[i]);
-    this.lastCommitted = { reading, ...meta, ourPatches: sameHand ? prev.ourPatches : [] };
+    const sameTheirs = prev && reading.theirs.every((card, i) => card === prev.reading.theirs[i]);
+    this.lastCommitted = {
+      reading,
+      ...meta,
+      ourPatches: sameHand ? prev.ourPatches : [],
+      theirPatches: sameTheirs ? (prev.theirPatches ?? []) : [],
+    };
     this.lastWarning = null;
     this.lastWarningSpec = null;
   }
@@ -535,7 +568,7 @@ export class MatchStateMachine {
       f.boardProbs?.[slot]?.[13] >= 0.90) ? slot : null;
   }
 
-  step(reading, meta, ourPatches = [], visualLockedSlots = new Set(), frames = []) {
+  step(reading, meta, ourPatches = [], visualLockedSlots = new Set(), frames = [], theirPatches = null) {
     if (!meta.inGame) {
       return ignored(msg("sm.notInGame"));
     }
@@ -612,6 +645,7 @@ export class MatchStateMachine {
       if (boardChanged || turnChangedToOurs || turnLeftOurs) {
         this.lockedSlots = new Set();
         this.oursTradesThisTurn = 0;
+        this.midTurnLockUncertain = false;
       } else if (
         prev.turn === "ours" &&
         meta.turn === "ours" &&
@@ -630,6 +664,7 @@ export class MatchStateMachine {
 
       if (meta.turn === "ours" && visualLockedSlots.size > 0) {
         for (const s of visualLockedSlots) this.lockedSlots.add(s);
+        this.midTurnLockUncertain = false;
       }
 
       if (
@@ -655,6 +690,19 @@ export class MatchStateMachine {
       }
     } else if (meta.turn === "ours" && visualLockedSlots.size > 0) {
       for (const s of visualLockedSlots) this.lockedSlots.add(s);
+      this.midTurnLockUncertain = false;
+    } else if (meta.turn === "ours") {
+      if (meta.hasTradeBtn === true && meta.hasSingleTradeZone === false) {
+        this.lockedSlots = new Set([0, 1, 2, 3]);
+        this.oursTradesThisTurn = 4;
+        this.midTurnLockUncertain = false;
+      } else if (currBoardFilled >= 2 || (meta.ourScore ?? 0) > 0) {
+        this.midTurnLockUncertain = true;
+      } else {
+        this.midTurnLockUncertain = false;
+      }
+    } else {
+      this.midTurnLockUncertain = false;
     }
 
     this.lastWarning = warning;
@@ -665,6 +713,7 @@ export class MatchStateMachine {
       theirScore: meta.theirScore,
       turn: meta.turn,
       ourPatches,
+      theirPatches: theirPatches ?? frames.at(-1)?.theirPatches ?? [],
     };
     return {
       kind: "committed",
@@ -673,6 +722,7 @@ export class MatchStateMachine {
       warningSpec,
       isNewMatch,
       correctedJokerSlot,
+      midTurnLockUncertain: this.midTurnLockUncertain,
     };
   }
 

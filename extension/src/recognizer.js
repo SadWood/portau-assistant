@@ -11,6 +11,8 @@ import {
   THEIR_HAND_QUADS,
   BOARD_QUADS,
   ourHandQuads,
+  rightHudViewport,
+  detectSingleTradeZone,
   detectGameBounds,
   detectViewport,
   sideViewport,
@@ -38,39 +40,59 @@ const UI_OTHER_INDEX = 8;
 // An upright J is a thin, aligned stem with a short top serif and a
 // leftward hook. Use both opposite corners, with bottom-right rotated.
 // This check is only corroboration for a strong, ambiguous J/Q CNN vote.
-export function hasJackCorners(patch) {
-  const luma = (x, y, rotate) => {
+export function hasJackCorner(patch, rotate = false) {
+  const rgbAt = (x, y) => {
     const at = rotate ? (PATCH_H - 1 - y) * PATCH_W + PATCH_W - 1 - x : y * PATCH_W + x;
-    return (patch[at] + patch[at + PATCH_STRIDE] + patch[at + 2 * PATCH_STRIDE]) / 3;
+    return [patch[at], patch[at + PATCH_STRIDE], patch[at + 2 * PATCH_STRIDE]];
   };
-  function corner(rotate) {
-    const paper = [5, 8, 11].flatMap(y => [10, 11, 12].map(x => luma(x, y, rotate))).sort((a,b) => a-b)[4];
-    if (paper < 0.43) return false;
-    const runs = y => {
-      const xs = [];
-      for (let x = 2; x <= 11; x++) if (luma(x, y, rotate) < paper * 0.63) xs.push(x);
-      return xs;
-    };
-    const stems = [];
-    for (let y = 5; y <= 10; y++) {
-      const row = runs(y);
-      // Wider or broken ink is not the single straight stem we require.
-      if (row.length && (row.length > 3 || row.at(-1) - row[0] > 2)) return false;
-      if (row.length) stems.push(row.at(-1));
+  const rs = [], gs = [], bs = [];
+  for (const y of [5, 8, 11]) {
+    for (const x of [10, 11, 12]) {
+      const [r, g, b] = rgbAt(x, y);
+      rs.push(r); gs.push(g); bs.push(b);
     }
-    if (stems.length < 5 || Math.max(...stems) - Math.min(...stems) > 1) return false;
-    const stem = Math.max(...stems);
-    const serif = [2, 3, 4].some(y => {
-      const row = runs(y);
-      return row.includes(stem) && row.includes(stem - 2);
-    });
-    const hook = [11, 12, 13, 14, 15].some(y => {
-      const row = runs(y);
-      return row.length > 0 && row.at(-1) <= stem - 1 && row[0] <= stem - 2;
-    });
-    return serif && hook;
   }
-  return corner(false) && corner(true);
+  rs.sort((a, b) => a - b);
+  gs.sort((a, b) => a - b);
+  bs.sort((a, b) => a - b);
+  const paperR = rs[4], paperG = gs[4], paperB = bs[4];
+  const paper = (paperR + paperG + paperB) / 3;
+  if (paper < 0.40) return false;
+  const maxR = Math.max(paperR, 0.20), maxG = Math.max(paperG, 0.20), maxB = Math.max(paperB, 0.20);
+  const isInk = (x, y) => {
+    const [r, g, b] = rgbAt(x, y);
+    const lum = (r + g + b) / 3;
+    if (lum < paper * 0.63) return true;
+    if (lum >= paper * 0.78) return false;
+    return Math.min(r / maxR, g / maxG, b / maxB) < 0.62;
+  };
+  const runs = (y) => {
+    const xs = [];
+    for (let x = 2; x <= 11; x++) if (isInk(x, y)) xs.push(x);
+    return xs;
+  };
+  const stems = [];
+  for (let y = 5; y <= 10; y++) {
+    const row = runs(y);
+    // Wider or broken ink is not the single straight stem we require.
+    if (row.length && (row.length > 3 || row.at(-1) - row[0] > 2)) return false;
+    if (row.length) stems.push(row.at(-1));
+  }
+  if (stems.length < 5 || Math.max(...stems) - Math.min(...stems) > 1) return false;
+  const stem = Math.max(...stems);
+  const serif = [2, 3, 4].some((y) => {
+    const row = runs(y);
+    return row.includes(stem) && row.includes(stem - 2);
+  });
+  const hook = [11, 12, 13, 14, 15].some((y) => {
+    const row = runs(y);
+    return row.length > 0 && row.at(-1) <= stem - 1 && row[0] <= stem - 2;
+  });
+  return serif && hook;
+}
+
+export function hasJackCorners(patch) {
+  return hasJackCorner(patch, false) && hasJackCorner(patch, true);
 }
 
 const isJackQueenCandidate = (p) =>
@@ -345,6 +367,17 @@ export function fuseDetailedReadings(detailedFrames) {
       if (d > maxDiff) maxDiff = d;
     }
     if (maxDiff >= 0.45) return true;
+    if (flatSlot >= 0 && flatSlot < 4) {
+      if (
+        fA.theirPatches?.length === 4 &&
+        fB.theirPatches?.length === 4 &&
+        fA.theirPatches[flatSlot]?.length > 0 &&
+        fA.theirPatches[flatSlot].length === fB.theirPatches[flatSlot].length &&
+        cardPatchL1Diff(fA.theirPatches[flatSlot], fB.theirPatches[flatSlot]) >= 0.08
+      ) {
+        return true;
+      }
+    }
     if (flatSlot >= 4 && flatSlot < 8) {
       const idx = flatSlot - 4;
       if (
@@ -427,30 +460,43 @@ export function fuseDetailedReadings(detailedFrames) {
 
 function makeDimCompensatedPatch(patch) {
   if (!patch || patch.length !== PATCH_FLOATS) return null;
+  const p02 = [0, 0, 0];
   const p10 = [0, 0, 0];
   const p85 = [0, 0, 0];
+  const idx02 = Math.floor(PATCH_STRIDE * 0.02);
   const idx10 = Math.floor(PATCH_STRIDE * 0.10);
   const idx85 = Math.floor(PATCH_STRIDE * 0.85);
   for (let c = 0; c < 3; c++) {
     const start = c * PATCH_STRIDE;
     const ch = Float32Array.from(patch.subarray(start, start + PATCH_STRIDE)).sort();
+    p02[c] = ch[idx02];
     p10[c] = ch[idx10];
     p85[c] = ch[idx85];
   }
   const maxSpan = Math.max(p85[0] - p10[0], p85[1] - p10[1], p85[2] - p10[2]);
+  const maxFullSpan = Math.max(p85[0] - p02[0], p85[1] - p02[1], p85[2] - p02[2]);
   const maxP85 = Math.max(p85[0], p85[1], p85[2]);
   const minP85 = Math.min(p85[0], p85[1], p85[2]);
+  const minP02 = Math.min(p02[0], p02[1], p02[2]);
+  const haze = minP02 > 0.22 && maxFullSpan >= 0.08 &&
+    [0, 1, 2].some((c) => p02[c] / Math.max(p85[c], 0.12) > 0.45);
+  const colorCast = (maxP85 - minP85) >= 0.18 && maxP85 >= 0.35;
   // Thin-stroke shadowed cards (e.g. "4") can have p85 - p10 around 0.048
-  if (maxSpan < 0.04 || maxP85 < 0.12 || minP85 >= 0.65) return null;
+  if (maxSpan < 0.04 || maxP85 < 0.12 || (minP85 >= 0.65 && !haze && !colorCast)) return null;
 
+  const targetWhite = (colorCast && minP85 >= 0.55) ? 0.82 : 0.78;
+  const minGain = colorCast ? 0.78 : 1.0;
   const out = new Float32Array(PATCH_FLOATS);
   for (let c = 0; c < 3; c++) {
-    const gain = Math.min(2.8, Math.max(1.0, 0.78 / Math.max(p85[c], 0.15)));
+    const floor = (haze && p85[c] - p02[c] >= 0.08)
+      ? Math.min(p02[c] * 0.75, Math.max(0, p85[c] - 0.15))
+      : 0;
+    const gain = Math.min(3.2, Math.max(minGain, targetWhite / Math.max(p85[c] - floor, 0.12)));
     const start = c * PATCH_STRIDE;
     const end = start + PATCH_STRIDE;
     for (let k = start; k < end; k++) {
-      const v = patch[k] * gain;
-      out[k] = v < 1.0 ? v : 1.0;
+      const v = (patch[k] - floor) * gain;
+      out[k] = v <= 0 ? 0 : (v < 1.0 ? v : 1.0);
     }
   }
   return out;
@@ -520,11 +566,12 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   // the live frame's lifetime searching for hands that are no longer there.
   const settled = handPreds.every(p => p.label === "?") && confirmSettlement?.(vp);
 
-  // Fallback layout search across candidate k in {0,1,2,3}
+  // Fallback layout search across candidate k in {0,1,2,3,4}
   const initialOurPreds = handPreds.slice(4, 8);
-  const needsLayoutFallback = (boardKnown >= 8 || preUnknownTotal <= 14) && initialOurPreds.some((p) => p.label === "?" || p.confidence < 0.85);
-  if (!settled && needsLayoutFallback) {
-    const otherKs = [0, 1, 2, 3].filter((k) => k !== chosenK);
+  const ourHandUpdated = [4, 5, 6, 7].some((i) => allProbs[i] !== cache?.probs?.[i]);
+  const needsLayoutFallback = !settled && ourHandUpdated && (boardKnown >= 8 || preUnknownTotal <= 14) && initialOurPreds.some((p) => p.label === "?" || p.confidence < 0.85);
+  if (needsLayoutFallback) {
+    const otherKs = [0, 1, 2, 3, 4].filter((k) => k !== chosenK);
     const candByK = {};
     const batchPatches = [];
     for (const k of otherKs) {
@@ -573,14 +620,18 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
     for (let i = 0; i < 8; i++) {
       if (allProbs[i] === cache?.probs?.[i]) continue;
       const p = allProbs[i];
-      if (handPreds[i].label === "Q" && p[11] < 0.88 && p[10] >= 0.08 && p[10] + p[11] >= 0.75) {
+      if (handPreds[i].label === "Q" && p[11] < 0.94 && p[10] >= 0.05 && p[10] + p[11] >= 0.75) {
         const q = activeHandQuads[i];
         const testPatches = [
           activePatches[i],
           extractQuadBilinear(rgba, w, h, vp, q, -4, 0),
           extractQuadBilinear(rgba, w, h, vp, q, 4, 0),
-        ];
-        if (testPatches.some((tp) => hasJackCorners(makeDimCompensatedPatch(tp) ?? tp))) {
+          extractQuadBilinear(rgba, w, h, vp, q, 0, -4),
+          extractQuadBilinear(rgba, w, h, vp, q, 0, 4),
+        ].map((tp) => makeDimCompensatedPatch(tp) ?? tp);
+        const hasTL = testPatches.some((tp) => hasJackCorner(tp, false));
+        const hasBR = testPatches.some((tp) => hasJackCorner(tp, true));
+        if (hasTL && hasBR) {
           const neutral = Float32Array.from(p);
           const tot = neutral[10] + neutral[11];
           neutral[10] = tot * 0.5;
@@ -604,7 +655,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   let reading = constrainedDecode21(allProbs.slice(0, 8), allProbs.slice(8, 21));
   let { uHand: unknownHandIndices, uBoard: unknownBoardIndices, total: unknownTotal } = collectUnknownIndices(reading);
 
-  if (!settled && unknownTotal > 0 && unknownTotal <= 14) {
+  if (!settled && unknownTotal > 0) {
     // Stage 0: On-demand dim-card white-point exposure compensation
     const dimSlotSet = new Set();
     const dimHandPatch = new Map();
@@ -676,14 +727,15 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
           const shifts = shiftsForHand(i);
           const isDim = dimSlotSet.has(i);
           hCounts.push(shifts.length);
-          let jcCount = 0;
+          let tl = false, br = false;
           for (const [dx, dy] of shifts) {
             const p = extractQuadBilinear(rgba, w, h, vp, activeHandQuads[i], dx, dy);
             const eff = isDim ? (makeDimCompensatedPatch(p) ?? p) : p;
-            if (hasJackCorners(eff)) jcCount++;
+            if (hasJackCorner(eff, false)) tl = true;
+            if (hasJackCorner(eff, true)) br = true;
             rescuePatches.push(eff);
           }
-          handJCMap.set(i, jcCount);
+          handJCMap.set(i, { tl, br });
         }
         for (const i of bIndices) {
           const shifts = shiftsForBoard(i);
@@ -800,14 +852,16 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
           const clsSet = new Set([...fullPass.map((x) => x.cls), ...support.map((x) => x.cls)]);
           const basePatch = dimHandPatch.get(h) ?? activePatches[h];
           const baseProbs = dimHandProbs.get(h) ?? allProbs[h];
-          const jcHits = (hasJackCorners(basePatch) ? 1 : 0) +
-            (stage1.handJCMap.get(h) ?? 0) + (stage2.handJCMap.get(h) ?? 0);
+          const jc1 = stage1.handJCMap.get(h);
+          const jc2 = stage2.handJCMap.get(h);
+          const hasTL = hasJackCorner(basePatch, false) || jc1?.tl || jc2?.tl;
+          const hasBR = hasJackCorner(basePatch, true) || jc1?.br || jc2?.br;
           if (clsSet.size === 1 && (fullPass.length >= 2 || (fullPass.length >= 1 && support.length >= 3))) {
             const best = fullPass.reduce((a, b) => (a.score >= b.score ? a : b));
             handPreds[h] = best.pred;
             allProbs[h] = best.probs;
           } else if (
-            jcHits >= 1 &&
+            hasTL && hasBR &&
             isJackQueenCandidate(baseProbs) &&
             [...clsSet].every((c) => c === 10 || c === 11)
           ) {
@@ -822,6 +876,36 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
               merged[11] = 0;
               handPreds[h] = evalHand(merged);
               allProbs[h] = merged;
+            }
+          } else if (h >= 4) {
+            const s2 = stage2.handMap.get(h) ?? [];
+            const hoverProbs = [s2[6], s2[8], s2[9]].filter(Boolean);
+            if (hoverProbs.length >= 2) {
+              const hoverFull = [];
+              const hoverSupport = [];
+              for (const p of hoverProbs) {
+                const pred = evalHand(p);
+                if (pred.label !== "?") {
+                  hoverFull.push({ probs: p, cls: classIndexForReadingLabel(pred.label), pred, score: pred.confidence });
+                }
+                if (p[EMPTY_CLASS_INDEX] < 0.50) {
+                  let c1 = 0, p1 = -1, p2 = -1;
+                  for (let c = 0; c < 14; c++) {
+                    const v = p[c];
+                    if (v > p1) { p2 = p1; p1 = v; c1 = c; }
+                    else if (v > p2) { p2 = v; }
+                  }
+                  if (p1 >= 0.58 && (p1 - p2) >= 0.22) {
+                    hoverSupport.push({ probs: p, cls: c1, score: p1 });
+                  }
+                }
+              }
+              const hoverClsSet = new Set([...hoverFull.map((x) => x.cls), ...hoverSupport.map((x) => x.cls)]);
+              if (hoverClsSet.size === 1 && hoverFull.length >= 2) {
+                const best = hoverFull.reduce((a, b) => (a.score >= b.score ? a : b));
+                handPreds[h] = best.pred;
+                allProbs[h] = best.probs;
+              }
             }
           }
         }
@@ -896,30 +980,41 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   // independent evidence of a card surface; the CNN still has to agree on
   // occupancy at two exposures. Never overwrite a known occupied slot.
   const darkBoardCandidates = [];
+  const darkBoardMean = new Map();
   const darkBoardReady = !settled && [...reading.ours, ...reading.theirs].filter(x => x !== "?").length >= 6;
   if (darkBoardReady) {
     for (let i = 0; i < 13; i++) {
       if (reading.board[i] !== ".") continue;
       if (cache?.darkBoardReady && allProbs[8 + i] === cache.probs?.[8 + i]) continue;
       const patch = boardPatches[i];
-      let neutral = 0, sampled = 0;
+      let neutral = 0, sampled = 0, meanSum = 0;
       for (let row = 8; row < PATCH_H - 8; row += 2) {
         for (let col = 9; col < PATCH_W - 9; col += 2) {
           const at = row * PATCH_W + col;
           const r = patch[at], g = patch[at + PATCH_STRIDE], b = patch[at + 2 * PATCH_STRIDE];
           const mean = (r + g + b) / 3;
           sampled++;
-          if (mean >= 0.17 && mean <= 0.49 && Math.max(r, g, b) - Math.min(r, g, b) <= 0.09) neutral++;
+          meanSum += mean;
+          const spread = Math.max(r, g, b) - Math.min(r, g, b);
+          const warmCard = r >= g && g >= b - 0.02 && spread <= mean * 0.40;
+          if (mean >= 0.17 && mean <= 0.49 && (spread <= 0.09 || warmCard)) neutral++;
         }
       }
-      if (neutral / sampled >= 0.65) darkBoardCandidates.push(i);
+      if (neutral / sampled >= 0.65) {
+        darkBoardCandidates.push(i);
+        darkBoardMean.set(i, meanSum / Math.max(1, sampled));
+      }
     }
   }
   let rescuedDarkBoard = false;
   // Keep added GPU batches below the 21-patch live recognition batch.
   for (let cursor = 0; cursor < darkBoardCandidates.length; cursor += 10) {
     const batch = darkBoardCandidates.slice(cursor, cursor + 10);
-    const patches = batch.flatMap(i => [1.6, 2.05].map(gain => boardPatches[i].map(x => Math.min(1, gain * x))));
+    const patches = batch.flatMap(i => {
+      const avgM = darkBoardMean.get(i) ?? 0.36;
+      const g1 = Math.max(1.6, Math.min(2.6, 0.58 / Math.max(avgM, 0.18)));
+      return [g1, g1 * 1.25].map(gain => boardPatches[i].map(x => Math.min(1, gain * x)));
+    });
     const pp = runModel(cardModel, packBatch(patches), patches.length, 3);
     for (let j = 0; j < batch.length; j++) {
       const i = batch[j], a = evalBoard(pp[2 * j], i), b = evalBoard(pp[2 * j + 1], i);
@@ -967,6 +1062,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
     theirPredictions: theirsPreds,
     boardPredictions: syncedBoardPreds,
     ourPatches: chosenOurPatches,
+    theirPatches,
     theirProbs,
     ourProbs,
     boardProbs,
@@ -975,6 +1071,59 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
     minAcceptedConfidence,
     viewport: vp,
   };
+}
+
+function matchWordScoreSuffix(segs, probs, topPred) {
+  const n = segs.length;
+  if (n < 4 || n > 9) return null;
+  for (const k of [2, 1]) {
+    const m = n - k;
+    if (m < 3 || m > 7) continue;
+    const s0 = segs[0];
+    const h0 = Math.max(8, (s0.yb ?? s0.sy1) - (s0.ya ?? s0.sy0));
+    const midY0 = ((s0.ya ?? s0.sy0) + (s0.yb ?? s0.sy1)) * 0.5;
+    let dGap = 0;
+    if (k === 2) {
+      const s1 = segs[1];
+      dGap = s1.a - s0.b;
+      if (dGap < 0 || dGap > Math.max(4, Math.ceil(h0 * 0.34))) continue;
+      const midY1 = ((s1.ya ?? s1.sy0) + (s1.yb ?? s1.sy1)) * 0.5;
+      if (Math.abs(midY1 - midY0) > h0 * 0.5) continue;
+    }
+    const wordGap = segs[k].a - segs[k - 1].b;
+    if (wordGap < Math.max(4, Math.floor(h0 * 0.34))) continue;
+    if (k === 2 && (wordGap < dGap + 3 || wordGap < dGap * 1.75)) continue;
+
+    let maxSufGap = 0;
+    let badRow = false;
+    let nonDigitCount = 0;
+    for (let j = k; j < n; j++) {
+      const sj = segs[j];
+      const midYj = ((sj.ya ?? sj.sy0) + (sj.yb ?? sj.sy1)) * 0.5;
+      if (Math.abs(midYj - midY0) > h0 * 0.45) { badRow = true; break; }
+      if (j > k) maxSufGap = Math.max(maxSufGap, sj.a - segs[j - 1].b);
+      const pr = topPred(probs[j]);
+      if (pr.bestIdx === 10 || pr.maxDigit < 0.72) nonDigitCount++;
+    }
+    if (badRow) continue;
+    if (maxSufGap > Math.max(5, Math.ceil(h0 * 0.36))) continue;
+    if (wordGap < maxSufGap + 2) continue;
+    const sufWidth = segs[n - 1].b - segs[k].a;
+    if (sufWidth < h0 * 2.2) continue;
+    if (nonDigitCount < (m === 3 ? 1 : 2)) continue;
+
+    let digitsOk = true;
+    for (let j = 0; j < k; j++) {
+      const pr = topPred(probs[j]);
+      const wideCluster = k === 1 && (segs[0].b - segs[0].a) >= h0 * 0.95;
+      if (!(pr.bestIdx < 10 && pr.bestVal >= 0.60) && !wideCluster) {
+        digitsOk = false;
+        break;
+      }
+    }
+    if (digitsOk) return k;
+  }
+  return null;
 }
 
 function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = false, portraitCrop = false) {
@@ -1007,38 +1156,78 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   const probs = runModel(digitModel, batch, allCandidates.length, 1);
 
   let endIdx = allCandidates.length;
-  const lastCand = allCandidates[endIdx - 1];
-  const lastP = probs[endIdx - 1];
-  const { bestIdx: lastBestIdx, maxDigit: lastMaxDigit } = topPred(lastP);
-
-  if (strict) {
-    const strictFen =
-      (lastBestIdx === 10 && lastP[10] >= 0.62) ||
-      (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.65 && lastP[10] >= 0.45);
-    if (!strictFen) return { score: null, hasFen: false };
+  const wordSuffixK = matchWordScoreSuffix(allCandidates, probs, topPred);
+  if (wordSuffixK !== null) {
     hasFen = true;
-    endIdx--;
-  } else if (
-    (lastBestIdx === 10 && lastP[10] >= 0.45) ||
-    (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.75)
-  ) {
-    hasFen = true;
-    endIdx--;
-  }
+    endIdx = wordSuffixK;
+  } else {
+    const lastCand = allCandidates[endIdx - 1];
+    const lastP = probs[endIdx - 1];
+    const { bestIdx: lastBestIdx, maxDigit: lastMaxDigit } = topPred(lastP);
 
-  while (!strict && endIdx > 1) {
-    const tailCand = allCandidates[endIdx - 1];
-    const tailP = probs[endIdx - 1];
-    const { bestIdx: tailBestIdx } = topPred(tailP);
-    if (tailCand.wFrac >= 0.115 && tailCand.x1Frac >= 0.46 && tailBestIdx === 10 && tailP[10] >= 0.45) {
+    if (strict) {
+      const strictFen =
+        (lastBestIdx === 10 && lastP[10] >= 0.62) ||
+        (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.65 && lastP[10] >= 0.45);
+      if (!strictFen) return { score: null, hasFen: false };
       hasFen = true;
       endIdx--;
-    } else {
-      break;
+    } else if (
+      (lastBestIdx === 10 && lastP[10] >= 0.45) ||
+      (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.75)
+    ) {
+      hasFen = true;
+      endIdx--;
+    }
+
+    while (!strict && endIdx > 1) {
+      const tailCand = allCandidates[endIdx - 1];
+      const tailP = probs[endIdx - 1];
+      const { bestIdx: tailBestIdx } = topPred(tailP);
+      if (tailCand.wFrac >= 0.115 && tailCand.x1Frac >= 0.46 && tailBestIdx === 10 && tailP[10] >= 0.45) {
+        hasFen = true;
+        endIdx--;
+      } else {
+        break;
+      }
     }
   }
 
+  const trySplitDigitFen = () => {
+    if (allCandidates.length !== 1 || allCandidates[0].clipped ||
+        allCandidates[0].wFrac < 0.17 || allCandidates[0].x1Frac < 0.46 || !pixels.luma || !pixels.width) {
+      return null;
+    }
+    const cand = allCandidates[0];
+    const bw = cand.b - cand.a;
+    const loCol = cand.a + Math.max(2, Math.floor(bw * 0.22));
+    const hiCol = Math.min(cand.b - 3, cand.a + Math.ceil(bw * 0.55));
+    if (bw < 7 || loCol > hiCol) return null;
+    let splitX = -1, minColSum = Infinity;
+    for (let x = loCol; x <= hiCol; x++) {
+      let sum = 0;
+      for (let y = cand.ya; y < cand.yb; y++) sum += pixels.luma[y * pixels.width + x];
+      if (sum < minColSum) { minColSum = sum; splitX = x; }
+    }
+    if (splitX - cand.a < 2 || cand.b - splitX < 3) return null;
+    const splitBatch = new Float32Array(2 * stride);
+    splitBatch.set(resizeDigitBox(pixels.luma, pixels.width, Math.max(0, cand.a - 1), splitX, cand.ya, cand.yb), 0);
+    splitBatch.set(resizeDigitBox(pixels.luma, pixels.width, splitX, Math.min(pixels.width, cand.b + 1), cand.ya, cand.yb), stride);
+    const splitProbs = runModel(digitModel, splitBatch, 2, 1);
+    const pL = topPred(splitProbs[0]);
+    const pR = topPred(splitProbs[1]);
+    if (pR.bestIdx === 10 && splitProbs[1][10] >= 0.62 &&
+        pL.bestIdx < 10 && pL.bestVal >= 0.75 && pL.bestVal - pL.runnerUp >= 0.30) {
+      return { score: pL.bestIdx, hasFen: true, confidence: pL.bestVal };
+    }
+    return null;
+  };
+
   if (endIdx < 1 || endIdx > 2) {
+    if (endIdx === 0) {
+      const splitRes = trySplitDigitFen();
+      if (splitRes) return splitRes;
+    }
     return { score: null, hasFen };
   }
 
@@ -1049,9 +1238,8 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   const acceptDigit = (pred) => {
     if (pred.bestIdx >= 10) return false;
     if (!strict && !hasFen) return pred.bestVal >= 0.80 && pred.bestVal - pred.runnerUp >= 0.35;
-    if (strict && !portraitCrop) return pred.bestVal >= 0.72 && pred.bestVal - pred.runnerUp >= 0.30;
-    if (pred.bestVal < 0.55) return false;
-    return !portraitCrop || pred.bestVal - pred.runnerUp >= 0.25;
+    if (!portraitCrop) return pred.bestVal >= 0.72 && pred.bestVal - pred.runnerUp >= 0.30;
+    return pred.bestVal >= 0.55 && pred.bestVal - pred.runnerUp >= 0.25;
   };
 
   let digits = "";
@@ -1098,7 +1286,11 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
     }
   }
 
-  if (failed) return { score: null, hasFen };
+  if (failed) {
+    const splitRes = trySplitDigitFen();
+    if (splitRes) return splitRes;
+    return { score: null, hasFen };
+  }
 
   const val = parseInt(digits, 10);
   return { score: (Number.isInteger(val) && val >= 0 && val <= 84) ? val : null, hasFen, confidence };
@@ -1134,6 +1326,10 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
   if (retry.score !== null) return {
     ...retry, hasFen: primary.hasFen || retry.hasFen,
   };
+  const dimRetry = decodeScoreCrop(crop, digitModel, 0.52, 0.20);
+  if (dimRetry.score !== null) return {
+    ...dimRetry, hasFen: primary.hasFen || retry.hasFen || dimRetry.hasFen,
+  };
 
   // A clipped HUD on some aspect ratios can move the score vertically.
   // Accept a dominant high-confidence value seen across distinct crops.
@@ -1164,7 +1360,7 @@ function tryReadAtLocatedPortrait(rgba, w, h, portrait, digitModel) {
   for (const [neutral, relThresh, minAbsThresh] of passes) {
     const detected = new Map();
     for (const size of [0.86, 1, 1.12]) {
-      for (const shift of [-0.06, 0, 0.06]) {
+      for (const shift of [-0.08, 0, 0.08, 0.14]) {
         const sy = size * portrait.ry / 70, sx = size * portrait.rx / 70;
         const cx = portrait.x + portrait.rx * 0.07;
         const cy = portrait.y - portrait.ry * (1.47 + shift);
@@ -1353,15 +1549,17 @@ function decodeSettlementScoreBox(luma, W, box, digitModel) {
   for (let x = 0; x < bw; x++) {
     if (colHas[x] && !inSeg) { s0 = x; inSeg = true; }
     else if (!colHas[x] && inSeg) {
-      if (x - s0 >= 2) segs.push([s0, x]);
+      if (x - s0 >= 1) segs.push([s0, x]);
       inSeg = false;
     }
   }
-  if (inSeg && bw - s0 >= 2) segs.push([s0, bw]);
+  if (inSeg && bw - s0 >= 1) segs.push([s0, bw]);
   if (segs.length < 2) return null;
 
   const patches = [];
   const aspects = [];
+  const segBounds = [];
+  const minThinBH = Math.max(6, Math.floor(bh * 0.55));
   for (const [a, b] of segs) {
     let firstY = -1, lastY = -1;
     for (let y = ya; y < yb; y++) {
@@ -1379,9 +1577,12 @@ function decodeSettlementScoreBox(luma, W, box, digitModel) {
     const sy1 = Math.min(yb, lastY + 2);
     const sx0 = Math.max(xa, xa + a - 1);
     const sx1 = Math.min(xb, xa + b + 1);
-    if (sy1 - sy0 < 5) continue;
+    const segH = sy1 - sy0;
+    if (segH < 5) continue;
+    if (b - a === 1 && segH < minThinBH) continue;
     patches.push(resizeDigitBox(luma, W, sx0, sx1, sy0, sy1));
-    aspects.push((b - a) / Math.max(1, sy1 - sy0));
+    aspects.push((b - a) / Math.max(1, segH));
+    segBounds.push({ a, b, sy0, sy1 });
   }
   if (patches.length < 2) return null;
 
@@ -1390,24 +1591,73 @@ function decodeSettlementScoreBox(luma, W, box, digitModel) {
   for (let i = 0; i < patches.length; i++) batch.set(patches[i], i * stride);
   const probs = runModel(digitModel, batch, patches.length, 1);
 
-  const lastP = probs[probs.length - 1];
-  let lastIdx = 0, lastVal = -1, maxLastDigit = 0;
-  for (let c = 0; c < 11; c++) {
-    if (lastP[c] > lastVal) { lastVal = lastP[c]; lastIdx = c; }
-    if (c < 10 && lastP[c] > maxLastDigit) maxLastDigit = lastP[c];
+  const topPredBox = (p) => {
+    let bestIdx = 0, bestVal = -1, maxDigit = 0;
+    for (let c = 0; c < 11; c++) {
+      if (p[c] > bestVal) { bestVal = p[c]; bestIdx = c; }
+      if (c < 10 && p[c] > maxDigit) maxDigit = p[c];
+    }
+    return { bestIdx, bestVal, maxDigit };
+  };
+
+  let segCount = probs.length - 1;
+  const wordSuffixK = matchWordScoreSuffix(segBounds, probs, topPredBox);
+  if (wordSuffixK !== null) {
+    segCount = wordSuffixK;
+  } else {
+    const lastP = probs[probs.length - 1];
+    let lastIdx = 0, lastVal = -1, maxLastDigit = 0;
+    for (let c = 0; c < 11; c++) {
+      if (lastP[c] > lastVal) { lastVal = lastP[c]; lastIdx = c; }
+      if (c < 10 && lastP[c] > maxLastDigit) maxLastDigit = lastP[c];
+    }
+    const hasFen = (lastIdx === 10 && lastP[10] >= 0.50) || (aspects[aspects.length - 1] >= 0.72 && maxLastDigit < 0.75);
+    if (!hasFen) return null;
   }
-  const hasFen = (lastIdx === 10 && lastP[10] >= 0.50) || (aspects[aspects.length - 1] >= 0.72 && maxLastDigit < 0.75);
-  if (!hasFen) return null;
 
   let digits = "";
-  for (let i = 0; i < probs.length - 1; i++) {
+  for (let i = 0; i < segCount; i++) {
     const p = probs[i];
     let bestIdx = 0, bestVal = -1;
     for (let c = 0; c < 11; c++) {
       if (p[c] > bestVal) { bestVal = p[c]; bestIdx = c; }
     }
-    if (bestIdx < 10 && bestVal >= 0.55) digits += String(bestIdx);
-    else return null;
+    if (bestIdx < 10 && bestVal >= 0.55) {
+      digits += String(bestIdx);
+    } else if (segCount === 1 && i === 0) {
+      const b0 = segBounds[0];
+      const segW = b0.b - b0.a;
+      if (segW >= Math.max(6, Math.floor(bh * 0.65))) {
+        const loCol = xa + b0.a + Math.max(2, Math.floor(segW * 0.30));
+        const hiCol = xa + Math.min(b0.b - 2, b0.a + Math.ceil(segW * 0.70));
+        let splitX = -1, minColSum = Infinity;
+        for (let x = loCol; x <= hiCol; x++) {
+          let sum = 0;
+          for (let y = b0.sy0; y < b0.sy1; y++) sum += luma[y * W + x];
+          if (sum < minColSum) { minColSum = sum; splitX = x; }
+        }
+        if (splitX - (xa + b0.a) >= 2 && (xa + b0.b) - splitX >= 2) {
+          const splitBatch = new Float32Array(2 * stride);
+          splitBatch.set(resizeDigitBox(luma, W, Math.max(xa, xa + b0.a - 1), splitX, b0.sy0, b0.sy1), 0);
+          splitBatch.set(resizeDigitBox(luma, W, splitX, Math.min(xb, xa + b0.b + 1), b0.sy0, b0.sy1), stride);
+          const splitProbs = runModel(digitModel, splitBatch, 2, 1);
+          const bestOf = (sp) => {
+            let idx = 0, val = -1;
+            for (let c = 0; c < 11; c++) if (sp[c] > val) { val = sp[c]; idx = c; }
+            return { idx, val };
+          };
+          const d0 = bestOf(splitProbs[0]);
+          const d1 = bestOf(splitProbs[1]);
+          if (d0.idx < 10 && d1.idx < 10 && d0.val >= 0.70 && d1.val >= 0.70) {
+            digits = `${d0.idx}${d1.idx}`;
+            break;
+          }
+        }
+      }
+      return null;
+    } else {
+      return null;
+    }
   }
   if (!digits) return null;
   const val = parseInt(digits, 10);
@@ -1451,8 +1701,10 @@ function readSettlement(rgba, w, h, digitModel, uiModel, vp, retry = null) {
     if (decorated && b.xb - b.xa > W * 0.32 && b.yb - b.ya > H * 0.05) {
       // On scaled captures the bright frame overwhelms the centered label.
       const dx = Math.round((b.xb - b.xa) * 0.27);
+      const dxWide = Math.round((b.xb - b.xa) * 0.13);
       const dy = Math.round((b.yb - b.ya) * 0.27);
       uiCands.push({ role: "btn", box: { xa: b.xa + dx, xb: b.xb - dx, ya: b.ya + dy, yb: b.yb - dy } });
+      uiCands.push({ role: "btn", box: { xa: b.xa + dxWide, xb: b.xb - dxWide, ya: b.ya + dy, yb: b.yb - dy } });
     } else {
       uiCands.push({ role: "btn", box: b });
     }
@@ -1568,10 +1820,11 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
 
   const left = theirRes.portrait ? portraitViewport(theirRes.portrait, false) : sideViewport(vp, "left");
   const lowerLeft = ourRes.portrait ? portraitViewport(ourRes.portrait, true) : sideViewport(vp, "left", true);
+  const rightHud = rightHudViewport(vp, ourRes.portrait ?? theirRes.portrait);
   const ourGlow = cyanGlowEnergy(rgba, w, h, lowerLeft, 44, 915, 36, 65)
-    + cyanGlowEnergy(rgba, w, h, lowerLeft, 222, 915, 36, 65);
+    + cyanGlowEnergy(rgba, w, h, lowerLeft, 246, 915, 36, 65);
   const oppGlow = cyanGlowEnergy(rgba, w, h, left, 44, 260, 36, 65)
-    + cyanGlowEnergy(rgba, w, h, left, 222, 260, 36, 65);
+    + cyanGlowEnergy(rgba, w, h, left, 246, 260, 36, 65);
 
   let glowTurn = "unknown";
   if (ourGlow > oppGlow + 0.015 && ourGlow > 0.025) {
@@ -1589,7 +1842,7 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
     const batch = new Float32Array(3 * stride);
     batch.set(cropTextPatch64x24(rgba, w, h, left, 95, 376, 175, 58), 0);
     batch.set(cropTextPatch64x24(rgba, w, h, lowerLeft, 95, 1030, 175, 58), stride);
-    batch.set(cropTextPatch64x24(rgba, w, h, sideViewport(vp, "right", true), 1550, 1015, 390, 60), 2 * stride);
+    batch.set(cropTextPatch64x24(rgba, w, h, rightHud, 1550, 1015, 390, 60), 2 * stride);
     const uiProbs = runModel(uiModel, batch, 3, 1);
 
     const oppPred = classifyUIProbs(uiProbs[0], 0.65, 0.25);
@@ -1605,6 +1858,7 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
     hasTradeBtn = btnPred?.label === "trade_btn";
   }
 
+  const hasSingleTradeZone = detectSingleTradeZone(rgba, w, h, vp);
   const hasScoreSignals = theirRes.hasFen || ourRes.hasFen || theirRes.score !== null || ourRes.score !== null;
   const hasUIText = bottomTurn !== "unknown" || topImpliesOurs !== "unknown" || hasTradeBtn || theirRes.hasFen || ourRes.hasFen;
 
@@ -1625,6 +1879,10 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
 
   const hasUISignals = uiModel ? (hasUIText || hasScoreSignals) : (hasScoreSignals || turn !== "unknown");
   const inGame = hasUISignals && boardKnown >= 10 && handsKnown >= 6;
+  const occupiedBoard = reading?.board?.filter((x) => x !== "?" && x !== ".").length ?? 0;
+  if (!inGame && occupiedBoard < 1 && handsKnown < 2) {
+    turn = "unknown";
+  }
   let settlement = null;
   if (!inGame && uiModel) {
     // A null result from the early check also belongs to this frame.
@@ -1640,5 +1898,7 @@ export function recognizeMeta(rgba, w, h, reading, digitModel, viewport = null, 
     theirScore: theirRes.score,
     turn,
     settlement,
+    hasTradeBtn,
+    hasSingleTradeZone,
   };
 }

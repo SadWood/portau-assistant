@@ -430,7 +430,15 @@ console.log("[PASS] delayed PiP checks, muted track probes and late worker frame
     source.check();
     assert.ok(!old.stopped, "let a queued result run before hitting the watchdog on UI resume");
     source.pending.graceUntil = performance.now() - 1;
-    source.check();
+    const warn = console.warn;
+    const failures = [];
+    try {
+      console.warn = (_, error) => failures.push(error);
+      source.check();
+    } finally {
+      console.warn = warn;
+    }
+    assert.deepEqual(failures, ["Recognition timed out"]);
     assert.equal(await task, null);
     assert.ok(old.stopped && source.worker && source.worker !== old);
     notify(source.worker);
@@ -574,20 +582,18 @@ console.log("[PASS] independent Joker correction, manual priority, locks and con
 {
   const mk = (vals) => Object.assign(Array(15).fill(0), vals);
   const emptyBoard = Array.from({ length: 13 }, () => mk({ 14: 1 }));
-  // Four Aces on board + ours, leaving hand slot 4 uncertain between A(0.25) and 2(0.60)
   const board = emptyBoard.map((p, i) => (i === 0 ? mk({ 0: 0.99, 14: 0.01 }) : p));
   const hand = [
     mk({ 0: 0.96, 2: 0.04 }),
     mk({ 0: 0.96, 3: 0.04 }),
     mk({ 4: 0.96, 5: 0.04 }),
     mk({ 6: 0.96, 7: 0.04 }),
-    mk({ 1: 0.60, 0: 0.25, 2: 0.15 }), // our slot 0: 2 vs saturated A
+    mk({ 1: 0.60, 0: 0.25, 2: 0.15 }),
     mk({ 0: 0.96, 8: 0.04 }),
     mk({ 9: 0.96, 10: 0.04 }),
     mk({ 11: 0.96, 12: 0.04 }),
   ];
   assert.equal(constrainedDecode21(hand, board).ours[0], "2");
-  // When A is NOT saturated (only 3 copies), do not lower the hand threshold.
   const threeAces = hand.with(0, mk({ 12: 0.96, 2: 0.04 }));
   assert.equal(constrainedDecode21(threeAces, board).ours[0], "?");
 }
@@ -605,31 +611,63 @@ console.log("[PASS] independent Joker correction, manual priority, locks and con
     theirScore: 8,
     turn: "ours",
     ourPatches: Array.from({ length: 4 }, (_, i) => new Float32Array(PATCH_FLOATS).fill(0.2 * (i + 1))),
+    theirPatches: Array.from({ length: 4 }, (_, i) => new Float32Array(PATCH_FLOATS).fill(0.15 * (i + 1))),
   };
   const occluded = { ...base, ours: ["?", "?", "8", "J"] };
   const probs = [
     Array(15).fill(0.01),
-    Object.assign(Array(15).fill(0.01), { 11: 0.50, 12: 0.20, 14: 0.10 }), // Q at 0.50 (below 0.72)
+    Object.assign(Array(15).fill(0.01), { 11: 0.50, 12: 0.20, 14: 0.10 }),
     Array(15).fill(0.01),
     Array(15).fill(0.01),
   ];
   const currPatches = prevSnap.ourPatches.map((p, i) => (i === 0 ? p : new Float32Array(PATCH_FLOATS).fill(0.9)));
-  const rec = state.recoverSameMatchHandRanks(occluded, probs, currPatches, prevSnap, { inGame: true, ourScore: 10, theirScore: 8 });
+  const rec = state.recoverSameMatchHandRanks(occluded, probs, currPatches, prevSnap, { inGame: true, ourScore: 10, theirScore: 8, turn: "ours" });
   assert.deepEqual(rec.ours, ["2", "Q", "8", "J"]);
 
-  // Guardrail: score changed -> refuse hand recovery
+  // Opponent hand recovery during our turn + guardrails against opponent tradeAll / tradeOne
+  const occludedTheirs = { ...base, theirs: ["?", "?", "9", "8"] };
+  const theirProbs = [
+    Array(15).fill(0.01),
+    Object.assign(Array(15).fill(0.01), { 4: 0.52, 5: 0.20, 14: 0.10 }),
+    Array(15).fill(0.01),
+    Array(15).fill(0.01),
+  ];
+  const currTheirPatches = prevSnap.theirPatches.map((p, i) => (i === 0 ? p : new Float32Array(PATCH_FLOATS).fill(0.95)));
+  const recTheirs = state.recoverSameMatchHandRanks(
+    occludedTheirs, probs, currPatches, prevSnap,
+    { inGame: true, ourScore: 10, theirScore: 8, turn: "ours" },
+    theirProbs, currTheirPatches
+  );
+  assert.deepEqual(recTheirs.theirs, ["10", "5", "9", "8"]);
+  assert.deepEqual(
+    state.recoverSameMatchHandRanks(
+      occludedTheirs, probs, currPatches, { ...prevSnap, turn: "theirs" },
+      { inGame: true, ourScore: 10, theirScore: 8, turn: "ours" },
+      theirProbs, currTheirPatches
+    ).theirs,
+    ["?", "?", "9", "8"],
+    "opponent tradeAll turn switch must block their hand recovery"
+  );
+  assert.deepEqual(
+    state.recoverSameMatchHandRanks(
+      occludedTheirs, probs, currPatches, { ...prevSnap, turn: "theirs" },
+      { inGame: true, ourScore: 10, theirScore: 7, turn: "theirs" },
+      theirProbs, currTheirPatches
+    ).theirs,
+    ["?", "?", "9", "8"],
+    "opponent -1 score tradeOne must block their hand recovery"
+  );
+
   assert.deepEqual(
     state.recoverSameMatchHandRanks(occluded, probs, currPatches, prevSnap, { inGame: true, ourScore: 9, theirScore: 8 }).ours,
     ["?", "?", "8", "J"]
   );
-  // Guardrail: 4 Qs already visible -> refuse recovering 5th Q
   const fourQs = { ...occluded, theirs: ["Q", "Q", "Q", "Q"] };
   assert.deepEqual(
     state.recoverSameMatchHandRanks(fourQs, probs, currPatches, prevSnap, { inGame: true, ourScore: 10, theirScore: 8 }).ours,
     ["2", "?", "8", "J"]
   );
 
-  // Rule-prior score recovery
   const fusedMissing = { inGame: true, ourScore: null, theirScore: 8, turn: "ours" };
   const rawValid = [
     { inGame: true, ourScore: 9, theirScore: 8, turn: "ours" },
@@ -645,9 +683,31 @@ console.log("[PASS] independent Joker correction, manual priority, locks and con
   ];
   assert.equal(state.resolveMetaScoresWithPrior(fusedMissing, rawConflict, base, prevSnap).ourScore, null, "conflicting scores refused");
 
-  // Play at slot 1 (between A at 0 and 4 at 3 -> distance 1 vs 2 -> +4 points)
   const afterPlay = { ...base, board: ["A", "2", ".", "4", ".", ".", "7", ".", ".", ".", "J", "*", "K"] };
   const rawPlay = [{ inGame: true, ourScore: 14, theirScore: 8, turn: "theirs" }];
   assert.equal(state.resolveMetaScoresWithPrior(fusedMissing, rawPlay, afterPlay, prevSnap).ourScore, 14, "+4 play delta allowed");
+
+  // Single-frame k=4 disambiguation (trade_btn present, single-trade dropzone absent)
+  const smK4 = new state.MatchStateMachine();
+  const resK4 = smK4.step(base, {
+    inGame: true, ourScore: 10, theirScore: 8, turn: "ours",
+    hasTradeBtn: true, hasSingleTradeZone: false,
+  });
+  assert.deepEqual([...resK4.lockedSlots].sort((a, b) => a - b), [0, 1, 2, 3], "k=4 single-frame inference locks all 4 slots");
+  assert.equal(resK4.midTurnLockUncertain, false);
+
+  // Mid-turn join without visual lock gap/zone clear signal marks midTurnLockUncertain until turn change
+  const smMid = new state.MatchStateMachine();
+  const resMid1 = smMid.step(base, {
+    inGame: true, ourScore: 10, theirScore: 8, turn: "ours",
+    hasTradeBtn: false, hasSingleTradeZone: true,
+  });
+  assert.deepEqual([...resMid1.lockedSlots], []);
+  assert.equal(resMid1.midTurnLockUncertain, true);
+  const resMidNextTurn = smMid.step(base, {
+    inGame: true, ourScore: 10, theirScore: 8, turn: "theirs",
+    hasTradeBtn: false, hasSingleTradeZone: true,
+  });
+  assert.equal(resMidNextTurn.midTurnLockUncertain, false);
 }
 console.log("[PASS] conservation elimination, same-match hand continuity, and rule-prior score recovery");

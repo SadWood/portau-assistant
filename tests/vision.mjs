@@ -34,9 +34,11 @@ for (const [name, board, ours, theirs, ourScore, theirScore] of [
   const repeated = recognizeCards(buf, 1600, 875, cards, cache, [5, 10]);
   assert.deepEqual(repeated.inferred.flatMap((fresh, i) => fresh ? [i] : []), [4, 5, 6, 7, 10]);
   assert.deepEqual(repeated.reading, reading);
-  const { minDigitConfidence, ...meta } = recognizeMeta(buf, 1600, 875, reading, digits, viewport, ui);
+  const { minDigitConfidence, hasTradeBtn, hasSingleTradeZone, ...meta } = recognizeMeta(buf, 1600, 875, reading, digits, viewport, ui);
   assert.deepEqual(reading, { board: [...board], ours, theirs });
   assert.ok(minDigitConfidence >= 0.55 && minDigitConfidence <= 1);
+  assert.equal(typeof hasTradeBtn, "boolean");
+  assert.equal(typeof hasSingleTradeZone, "boolean");
   assert.deepEqual(meta, { inGame: true, ourScore, theirScore, turn: "ours", settlement: null });
   // Both README captures have lost the bottom 25 px of a 1600 x 900 game.
   demos.push({ rgba: Buffer.concat([buf, Buffer.alloc(1600 * 25 * 4, 32)]), w: 1600, h: 900, reading, meta });
@@ -95,10 +97,12 @@ function compose(src, w, h, layout, edge = false, background = 32) {
 
 const recognize = createRecognizer({ cards, digits, ui });
 function checkGame(input, expected, name) {
-  const { det, meta: { minDigitConfidence, ...meta } } = recognize(input);
+  const { det, meta: { minDigitConfidence, hasTradeBtn, hasSingleTradeZone, ...meta } } = recognize(input);
   assert.deepEqual(det.reading, expected.reading, name + " cards");
   assert.deepEqual(meta, expected.meta, name);
   assert.ok(minDigitConfidence >= 0.55, name + " confidence");
+  assert.equal(typeof hasTradeBtn, "boolean", name + " hasTradeBtn");
+  assert.equal(typeof hasSingleTradeZone, "boolean", name + " hasSingleTradeZone");
 }
 
 // Use the actual frame sizing and recognizer. FFmpeg supplies the 2D canvas
@@ -118,6 +122,7 @@ globalThis.OffscreenCanvas = class {
 };
 try {
   for (const [w, h, layout, edge, sw, sh, demo, background] of [
+    [1600, 1200, "width", true, 1600, 1200, 0],
     [1920, 1200, "width", true, 1920, 1200, 0],
     [1920, 1200, "width", true, 1920, 1200, 0, 15],
     [2560, 1600, "height", true, 2048, 1280, 1],
@@ -481,4 +486,52 @@ try {
   assert.equal(metaBlank.ourScore, null);
   assert.ok(dt < 30, `blank recognizeMeta should stay fast without portrait search (got ${dt.toFixed(1)} ms)`);
 }
-console.log("[PASS] chrome bars, table refinement, portrait/dimmed/touching scores, ultrawide inset HUD, hover/dim hands");
+
+// 4:3 bordered window (31px light title bar + 1px gray side/bottom border) and desktop floating window
+{
+  const game43 = compose(demos[0], 1600, 1200, "width", true);
+  const W = 1602, H = 1232, rgba43 = Buffer.alloc(W * H * 4, 255);
+  for (let y = 0; y < 31; y++) rgba43.fill(232, y * W * 4, (y + 1) * W * 4);
+  for (let y = 0; y < 1200; y++) {
+    const rowOff = (y + 31) * W * 4;
+    rgba43.fill(130, rowOff, rowOff + 4);
+    game43.rgba.copy(rgba43, rowOff + 4, y * 1600 * 4, (y + 1) * 1600 * 4);
+    rgba43.fill(130, rowOff + 1601 * 4, rowOff + 1602 * 4);
+  }
+  rgba43.fill(130, (H - 1) * W * 4, H * W * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) rgba43[(y * W + x) * 4 + 3] = 255;
+  checkGame({ rgba: rgba43, w: W, h: H, reset: true }, demos[0], "4:3 bordered window 1602x1232");
+
+  const deskW = 1920, deskH = 1080, winW = 1280, winH = 720, barH = 28;
+  const desktop = Buffer.alloc(deskW * deskH * 4);
+  for (let i = 0; i < desktop.length; i += 4) {
+    desktop[i] = 22; desktop[i + 1] = 34; desktop[i + 2] = 48; desktop[i + 3] = 255;
+  }
+  const win = scale(demos[0], winW, winH);
+  const wx = 380, wy = 210;
+  for (let y = 0; y < barH; y++) {
+    for (let x = 0; x < winW; x++) {
+      const off = ((wy + y) * deskW + wx + x) * 4;
+      desktop[off] = desktop[off + 1] = desktop[off + 2] = 230;
+    }
+  }
+  for (let y = 0; y < winH; y++) {
+    win.rgba.copy(desktop, ((wy + barH + y) * deskW + wx) * 4, y * winW * 4, (y + 1) * winW * 4);
+  }
+  checkGame({ rgba: desktop, w: deskW, h: deskH, reset: true }, demos[0], "floating window on desktop 1920x1080");
+}
+
+// Night Shift warm color cast (R*1.12, G*0.92, B*0.58)
+{
+  const g0 = scale(demos[0], 1920, 1080);
+  const warm = Buffer.alloc(g0.rgba.length);
+  for (let i = 0; i < warm.length; i += 4) {
+    warm[i] = Math.min(255, Math.round(g0.rgba[i] * 1.12));
+    warm[i + 1] = Math.min(255, Math.round(g0.rgba[i + 1] * 0.92));
+    warm[i + 2] = Math.min(255, Math.round(g0.rgba[i + 2] * 0.58));
+    warm[i + 3] = 255;
+  }
+  const detWarm = recognizeCards(warm, g0.w, g0.h, cards);
+  assert.deepEqual(detWarm.reading, demos[0].reading, "night shift warm cast cards");
+}
+console.log("[PASS] chrome bars, 4:3 bordered + floating window, night-shift, portrait/dimmed/touching scores, ultrawide inset HUD, hover/dim hands");

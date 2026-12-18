@@ -6,9 +6,9 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { PATCH_FLOATS, PATCH_H, PATCH_W, SHARED_HAND_QUADS, cardPatchChanged, detectViewport } from "../extension/src/geometry.js";
+import { PATCH_FLOATS, PATCH_H, PATCH_W, SHARED_HAND_QUADS, cardPatchChanged, detectSingleTradeZone, detectViewport, ourHandQuads } from "../extension/src/geometry.js";
 import { loadFloat16Model } from "../extension/src/cnn.js";
-import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot, fuseDetailedReadings, hasJackCorners } from "../extension/src/recognizer.js";
+import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot, decodeScoreRegion, fuseDetailedReadings, hasJackCorner, hasJackCorners } from "../extension/src/recognizer.js";
 import {
   MatchStateMachine,
   validateConservation,
@@ -145,7 +145,59 @@ function testWindowScores({ digitModel }) {
     assert.deepEqual([meta.theirScore, meta.ourScore], [17, 18], `game width ${w}, border ${border}`);
     assert.ok(meta.minDigitConfidence > 0.90);
   }
-  console.log("[PASS] two-digit scores in wide windows, desktop frames and pillarboxed games");
+
+  // English POINT / POINTS suffix scores, k=4 hand shift geometry, and 3D single-trade zone detection
+  {
+    const enGlyphs = {
+      ...glyphs,
+      P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+      O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+      I: ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+      N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+      T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+      S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+    };
+    const W = 2048, H = 1152;
+    const rgbaEn = new Uint8Array(W * H * 4);
+    for (let i = 0; i < rgbaEn.length; i += 4) {
+      rgbaEn[i] = 28; rgbaEn[i + 1] = 28; rgbaEn[i + 2] = 32; rgbaEn[i + 3] = 255;
+    }
+    const drawWord = (xStart, yStart, text) => {
+      let cx = xStart;
+      for (const ch of text) {
+        if (ch === " ") { cx += 10; continue; }
+        const g = enGlyphs[ch];
+        g.forEach((row, r) => {
+          for (let c = 0; c < row.length; c++) {
+            if (row[c] === "0") continue;
+            for (let dy = 0; dy < 2; dy++) {
+              for (let dx = 0; dx < 2; dx++) {
+                const off = ((yStart + r * 2 + dy) * W + cx + c * 2 + dx) * 4;
+                rgbaEn[off] = rgbaEn[off + 1] = rgbaEn[off + 2] = 245;
+              }
+            }
+          }
+        });
+        cx += 12;
+      }
+    };
+    drawWord(116, 150, "17 POINTS");
+    drawWord(116, 804, "8 POINT");
+    const vp = { x: 0, y: 0, w: W, h: H };
+    assert.equal(decodeScoreRegion(rgbaEn, W, H, vp, 168, digitModel, false).score, 17, "English POINTS score");
+    assert.equal(decodeScoreRegion(rgbaEn, W, H, vp, 822, digitModel, false).score, 8, "English POINT score");
+
+    assert.deepEqual(ourHandQuads(4).map((q) => q[0]), [722, 895, 1068, 1241], "k=4 locked hand geometry");
+    assert.equal(detectSingleTradeZone(rgbaEn, W, H, vp), false, "dark table has no single-trade dropzone");
+    for (let y = 820; y < 840; y++) {
+      for (let x = 1660; x < 1770; x++) {
+        const off = (y * W + x) * 4;
+        rgbaEn[off] = 150; rgbaEn[off + 1] = 120; rgbaEn[off + 2] = 120;
+      }
+    }
+    assert.equal(detectSingleTradeZone(rgbaEn, W, H, vp), true, "lit dropzone border detected");
+  }
+  console.log("[PASS] two-digit, English POINT(S) scores, k=4 geometry and single-trade dropzone");
 }
 
 // ---------------------------------------------------------------------------
@@ -864,12 +916,13 @@ function testOfflineAndPrivacy() {
 }
 
 function testJackCorners() {
-  function patch(a,b) {
-    const result=new Float32Array(64*80*3).fill(0.74);
+  function patch(a,b,paperRGB = [0.74, 0.74, 0.74], inkRGB = [0.30, 0.30, 0.30]) {
+    const result=new Float32Array(64*80*3);
+    for (let c = 0; c < 3; c++) result.fill(paperRGB[c], c * 5120, (c + 1) * 5120);
     for(const [shape,rotate] of [[a,false],[b,true]]) {
       for (const [x,y] of shape) {
         const j=rotate ? (79-y)*64+63-x : y*64+x;
-        for(let c=0;c<3;c++)result[c*5120+j]=0.30;
+        for(let c=0;c<3;c++)result[c*5120+j]=inkRGB[c];
       }
     }
     return result;
@@ -883,6 +936,8 @@ function testJackCorners() {
   assert.equal(hasJackCorners(patch(queen,queen)),false);
   assert.equal(hasJackCorners(patch(jack,[])),false);
   assert.equal(hasJackCorners(patch([],[])),false);
+  assert.equal(hasJackCorners(patch(jack, jack, [0.90, 0.79, 0.70], [0.82, 0.36, 0.32])), true);
+  assert.equal(hasJackCorners(patch(queen, queen, [0.90, 0.79, 0.70], [0.82, 0.36, 0.32])), false);
 
   // Synthetic Stage 0/1/2 + low-confidence Q corroboration tests on recognizeCards.
   {
@@ -991,6 +1046,60 @@ function testJackCorners() {
       return Array.from({ length: n }, () => makeProbs({ 10: 0.64, 11: 0.17 }));
     });
     assert.equal(resD.reading.ours[3], "?", "Case D: Queen corners must never be promoted to J");
+
+    // Case E: TL corner hits at dx=-4 while BR corner hits at dx=+4
+    {
+      const rgbaSplit = new Uint8Array(W * H * 4);
+      for (let i = 0; i < rgbaSplit.length; i += 4) { rgbaSplit[i] = 60; rgbaSplit[i + 1] = 40; rgbaSplit[i + 2] = 40; rgbaSplit[i + 3] = 255; }
+      const [l, t, r, tr, bl, bot, br, rb] = SHARED_HAND_QUADS[7];
+      const grid = Array.from({ length: PATCH_H }, () => Array(PATCH_W).fill(188));
+      for (const [sx, sy] of jack) {
+        grid[sy][sx + 4] = 72;
+        grid[PATCH_H - 1 - sy][PATCH_W - 1 - (sx - 4)] = 72;
+      }
+      for (let row = -8; row < PATCH_H + 8; row++) {
+        const v = (row + 0.5) / PATCH_H;
+        const xL = l + (bl - l) * v, xR = r + (br - r) * v;
+        const yL = t + (bot - t) * v, yR = tr + (rb - tr) * v;
+        const rIdx = Math.max(0, Math.min(PATCH_H - 1, row));
+        for (let col = -8; col < PATCH_W + 8; col++) {
+          const u = (col + 0.5) / PATCH_W;
+          const cx = Math.round(xL + (xR - xL) * u);
+          const cy = Math.round(yL + (yR - yL) * u - 40);
+          const cIdx = Math.max(0, Math.min(PATCH_W - 1, col));
+          const val = (row >= 0 && row < PATCH_H && col >= 0 && col < PATCH_W) ? grid[rIdx][cIdx] : 188;
+          for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+            const px = cx + dx, py = cy + dy;
+            if (px >= 0 && px < W && py >= 0 && py < H) {
+              const off = (py * W + px) * 4;
+              rgbaSplit[off] = rgbaSplit[off + 1] = rgbaSplit[off + 2] = val;
+            }
+          }
+        }
+      }
+      const resE = runScenario(rgbaSplit, (batch, n) => {
+        if (n === 21) return baseFrameProbs(makeProbs({ 10: 0.64, 11: 0.17 }));
+        return Array.from({ length: n }, (_, b) => {
+          const sl = batch.subarray(b * PATCH_FLOATS, (b + 1) * PATCH_FLOATS);
+          return (hasJackCorner(sl, false) || hasJackCorner(sl, true))
+            ? makeProbs({ 10: 0.68, 11: 0.19 })
+            : makeProbs({ 10: 0.64, 11: 0.17 });
+        });
+      });
+      assert.equal(resE.reading.ours[3], "J", "Case E: independent TL/BR corner hits across shifts rescue J");
+    }
+
+    // Case F: Stage 2 our-hand hover lift subgroup ([0,-8], [0,-14], [0,-20]) rescues despite noisy non-lift shifts
+    {
+      const resF = runScenario(queenFrame, (batch, n) => {
+        if (n === 21) return baseFrameProbs(makeProbs({ 13: 0.45, 11: 0.40 }));
+        if (n === 4) return Array.from({ length: 4 }, () => makeProbs({ 13: 0.45, 11: 0.40 }));
+        return Array.from({ length: n }, (_, b) =>
+          (b === 6 || b === 8 || b === 9) ? makeProbs({ 6: 0.90, 5: 0.02 }) : makeProbs({ 13: 0.62, 11: 0.25 })
+        );
+      });
+      assert.equal(resF.reading.ours[3], "7", "Case F: Stage 2 hover-lift subgroup rescues lifted card despite noisy non-lift shifts");
+    }
   }
   console.log("[PASS] J requires both corner glyphs; Q and incomplete glyphs rejected");
 }

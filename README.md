@@ -42,7 +42,7 @@ Install the extension on the PC running Warframe. Requires Chrome or Edge 116 or
    - **Hand card**: pick the right card (for your hand you can also toggle its trade lock),
    - **Score box**: type a score from `0` to `84`.
 
-The layout automatically handles **16:9, 16:10, and 21:9** aspect ratios with no resolution setup needed. Share the full game window so both hands, portraits, and scores remain visible.
+The layout automatically handles **16:9, 16:10, 4:3, and 21:9** aspect ratios (including bordered or floating game windows on a shared desktop) with no resolution setup needed. Share the full game window so both hands, portraits, and scores remain visible.
 
 ### Opponent modes & dealer book controls
 
@@ -85,7 +85,7 @@ Browser storage keeps up to your latest 40 reviews. Expand **Edit cards and view
 
 ## Troubleshooting & known limits
 
-- Turn-indicator and result-screen detection was tuned on the Simplified Chinese Warframe client. Card and score reading should still work in other client languages; click any score or card to correct turn/state if needed.
+- Turn-indicator, score, and result-screen detection natively supports both the **Simplified Chinese** and **English** Warframe clients. Card reading still works in other client languages; click any score or card to correct turn/state if needed.
 - **Pin on top** requires browser Picture-in-Picture support. On unsupported setups, use the regular popup window.
 - Win percentages are estimates counting a win as 1, a draw as ½, and a loss as 0 (so `50%` can mean either a toss-up or a projected draw).
 - If advice seems stuck, open **More ▾ → Diagnostics**: if both the read age and confirmation age keep climbing, ensure Warframe is not minimized or in exclusive fullscreen, or click **Switch window**; if only the confirmation age climbs, move the cursor off your hand or wait for play animations to settle.
@@ -104,7 +104,7 @@ With FFmpeg installed, you can also run visual layout verification:
 node tests/vision.mjs
 ```
 
-Covers card, score, turn, and settlement reading across 16:9, 16:10, and 21:9 layouts (`1920×1200`, `2560×1600`, `2560×1080`, `3440×1440`).
+Covers card, score, turn, and settlement reading across 16:9, 16:10, 4:3, and 21:9 layouts (including bordered and floating windows such as `1600×1200`, `1920×1200`, `2560×1600`, `2560×1080`, `3440×1440`).
 
 ```
 extension/            browser extension source loaded unpacked

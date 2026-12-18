@@ -49,6 +49,7 @@ export function ourHandQuads(lockedRightCount) {
     case 1: return [719, 892, 1065, 1326].map(ourCardQuadAt);
     case 2: return [719, 892, 1153, 1326].map(ourCardQuadAt);
     case 3: return [719, 980, 1153, 1326].map(ourCardQuadAt);
+    case 4: return [807, 980, 1153, 1326].map(ourCardQuadAt);
     default: return SHARED_HAND_QUADS.slice(4, 8);
   }
 }
@@ -89,29 +90,36 @@ function frameBounds(rgba, w, h) {
   if (consec < minBarHeight || topBar === scanH) topBar = 0;
 
   const flatGrayBand = (startY, stepY, minH, limit) => {
-    const samples = [];
-    for (let x = xStart; x < xEnd; x += 8) {
-      const i = (startY * w + x) * 4;
-      samples.push(Math.min(rgba[i], rgba[i + 1], rgba[i + 2]));
-    }
-    samples.sort((a, b) => a - b);
-    const gray = samples[samples.length >> 1];
-    if (gray < 140 || gray > 180) return 0;
-    const isFlatGray = (y) => {
-      let matches = 0, total = 0;
+    for (const offset of [0, 1, 2]) {
+      if (offset >= limit) break;
+      const baseY = startY + offset * stepY;
+      const samples = [];
       for (let x = xStart; x < xEnd; x += 8) {
-        const i = (y * w + x) * 4;
-        const lo = Math.min(rgba[i], rgba[i + 1], rgba[i + 2]);
-        const hi = Math.max(rgba[i], rgba[i + 1], rgba[i + 2]);
-        if (hi - lo < 18 && Math.abs(lo - gray) <= 12) matches++;
-        total++;
+        const i = (baseY * w + x) * 4;
+        samples.push(Math.min(rgba[i], rgba[i + 1], rgba[i + 2]));
       }
-      return matches > total * 0.80;
-    };
-    if (!isFlatGray(startY)) return 0;
-    let count = 1;
-    while (count < limit && isFlatGray(startY + count * stepY)) count++;
-    return count >= minH && count < limit && !isFlatGray(startY + (count + 1) * stepY) ? count : 0;
+      samples.sort((a, b) => a - b);
+      const gray = samples[samples.length >> 1];
+      if (gray < 140 || gray > 180) continue;
+      const isFlatGray = (y) => {
+        let matches = 0, total = 0;
+        for (let x = xStart; x < xEnd; x += 8) {
+          const i = (y * w + x) * 4;
+          const lo = Math.min(rgba[i], rgba[i + 1], rgba[i + 2]);
+          const hi = Math.max(rgba[i], rgba[i + 1], rgba[i + 2]);
+          if (hi - lo < 18 && Math.abs(lo - gray) <= 12) matches++;
+          total++;
+        }
+        return matches > total * 0.80;
+      };
+      if (!isFlatGray(baseY)) continue;
+      let count = 1;
+      while (offset + count < limit && isFlatGray(baseY + count * stepY)) count++;
+      if (offset + count >= minH && offset + count < limit && !isFlatGray(startY + (offset + count + 1) * stepY)) {
+        return offset + count;
+      }
+    }
+    return 0;
   };
 
   // A darkened capture can carry the same neutral window chrome below
@@ -125,7 +133,18 @@ function frameBounds(rgba, w, h) {
   let bottomBar = 0;
   while (bottomBar < scanH && isLightBarRow(h - 1 - bottomBar)) bottomBar++;
   if (bottomBar < minBarHeight || bottomBar === scanH) {
-    bottomBar = flatGrayBand(h - 1, -1, minBarHeight, Math.min(scanH - 2, Math.floor(h * 0.09)));
+    bottomBar = 0;
+    for (const bOffset of [1, 2]) {
+      let cnt = 0;
+      while (bOffset + cnt < scanH && isLightBarRow(h - 1 - (bOffset + cnt))) cnt++;
+      if (cnt >= minBarHeight && bOffset + cnt < scanH) {
+        bottomBar = bOffset + cnt;
+        break;
+      }
+    }
+    if (!bottomBar) {
+      bottomBar = flatGrayBand(h - 1, -1, minBarHeight, Math.min(scanH - 2, Math.floor(h * 0.09)));
+    }
   }
 
   // Detect solid/low-variance dark or colored window chrome at top or bottom
@@ -135,39 +154,91 @@ function frameBounds(rgba, w, h) {
     const stepY = fromBottom ? -1 : 1;
     const limit = Math.min(scanH - 2, Math.floor(h * 0.09));
     if (limit <= minBarHeight) return 0;
-    const rs = [], gs = [], bs = [];
-    for (let x = xStart; x < xEnd; x += 8) {
-      const i = (startY * w + x) * 4;
-      rs.push(rgba[i]); gs.push(rgba[i + 1]); bs.push(rgba[i + 2]);
-    }
-    rs.sort((a, b) => a - b);
-    gs.sort((a, b) => a - b);
-    bs.sort((a, b) => a - b);
-    const mid = rs.length >> 1;
-    const mr = rs[mid], mg = gs[mid], mb = bs[mid];
-    if (Math.max(mr, mg, mb) < 16) return 0;
-    const isFlatRow = (y) => {
-      let matches = 0, total = 0;
+    for (const offset of [0, 1, 2]) {
+      if (offset >= limit) break;
+      const baseY = startY + offset * stepY;
+      const rs = [], gs = [], bs = [];
       for (let x = xStart; x < xEnd; x += 8) {
-        const i = (y * w + x) * 4;
-        if (Math.abs(rgba[i] - mr) <= 14 && Math.abs(rgba[i + 1] - mg) <= 14 && Math.abs(rgba[i + 2] - mb) <= 14) {
-          matches++;
-        }
-        total++;
+        const i = (baseY * w + x) * 4;
+        rs.push(rgba[i]); gs.push(rgba[i + 1]); bs.push(rgba[i + 2]);
       }
-      return total > 0 && matches > total * 0.80;
-    };
-    if (!isFlatRow(startY)) return 0;
-    let count = 1;
-    while (count < limit && isFlatRow(startY + count * stepY)) count++;
-    if (count >= minBarHeight && count < limit &&
-        !isFlatRow(startY + count * stepY) && !isFlatRow(startY + (count + 1) * stepY)) {
-      return count;
+      rs.sort((a, b) => a - b);
+      gs.sort((a, b) => a - b);
+      bs.sort((a, b) => a - b);
+      const mid = rs.length >> 1;
+      const mr = rs[mid], mg = gs[mid], mb = bs[mid];
+      if (Math.max(mr, mg, mb) < 16) continue;
+      const isFlatRow = (y) => {
+        let matches = 0, total = 0;
+        for (let x = xStart; x < xEnd; x += 8) {
+          const i = (y * w + x) * 4;
+          if (Math.abs(rgba[i] - mr) <= 14 && Math.abs(rgba[i + 1] - mg) <= 14 && Math.abs(rgba[i + 2] - mb) <= 14) {
+            matches++;
+          }
+          total++;
+        }
+        return total > 0 && matches > total * 0.80;
+      };
+      if (!isFlatRow(baseY)) continue;
+      let count = 1;
+      while (offset + count < limit && isFlatRow(baseY + count * stepY)) count++;
+      if (offset + count >= minBarHeight && offset + count < limit &&
+          !isFlatRow(startY + (offset + count) * stepY) && !isFlatRow(startY + (offset + count + 1) * stepY)) {
+        return offset + count;
+      }
     }
     return 0;
   };
   const darkTop = topBar ? 0 : detectFlatEdgeStrip(false);
   const darkBottom = bottomBar ? 0 : detectFlatEdgeStrip(true);
+
+  // Trim 1-2px bright OS window borders around windowed client areas (e.g. 1922x1232 -> 1920x1200).
+  let winLeft = 0, winRight = 0, winBottom = 0;
+  if (topBar >= minBarHeight && w >= 320 && h >= 240) {
+    const lineLum = (x, y) => {
+      const i = (y * w + x) * 4;
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      return { lo: Math.min(r, g, b), hi: Math.max(r, g, b), lum: (r + g + b) / 3 };
+    };
+    const isWindowBorderCol = (x, innerX) => {
+      const y0 = topBar + 24, y1 = h - 24;
+      if (y1 <= y0) return false;
+      let hits = 0, total = 0;
+      for (let y = y0; y < y1; y += 16) {
+        const edge = lineLum(x, y), inner = lineLum(innerX, y);
+        if (edge.lo >= 55 && edge.hi - edge.lo <= 45 && edge.lum - inner.lum >= 28) hits++;
+        total++;
+      }
+      return total > 0 && hits / total >= 0.75;
+    };
+    const isWindowBorderRow = (y, innerY) => {
+      const x0 = Math.floor(w / 8), x1 = Math.floor(7 * w / 8);
+      if (x1 <= x0) return false;
+      let hits = 0, total = 0;
+      for (let x = x0; x < x1; x += 16) {
+        const edge = lineLum(x, y), inner = lineLum(x, innerY);
+        if (edge.lo >= 55 && edge.hi - edge.lo <= 45 && edge.lum - inner.lum >= 28) hits++;
+        total++;
+      }
+      return total > 0 && hits / total >= 0.75;
+    };
+    for (let k = 0; k < 2; k++) {
+      if (winLeft + 4 < w && isWindowBorderCol(winLeft, winLeft + 2)) winLeft++;
+      else break;
+    }
+    for (let k = 0; k < 2; k++) {
+      const x = w - 1 - winRight;
+      if (x - 4 > winLeft && isWindowBorderCol(x, x - 2)) winRight++;
+      else break;
+    }
+    if (bottomBar === 0) {
+      for (let k = 0; k < 2; k++) {
+        const y = h - 1 - winBottom;
+        if (y - 4 > topBar && isWindowBorderRow(y, y - 2)) winBottom++;
+        else break;
+      }
+    }
+  }
 
   // A dimmed results screen is also nearly black, but the table still has
   // texture. Require a flat band (allowing some video compression noise).
@@ -193,20 +264,22 @@ function frameBounds(rgba, w, h) {
     }
     return end * 2 >= minBarHeight ? end : 0;
   };
-  const rowIsBlack = y => blackBand(y * w + Math.floor(w / 8), y * w + Math.floor(7 * w / 8), 16);
-  const maxTrimY = Math.floor((h - topBar - bottomBar) / 4);
+  const rx0 = winLeft + Math.floor((w - winLeft - winRight) / 8);
+  const rx1 = w - winRight - Math.floor((w - winLeft - winRight) / 8);
+  const rowIsBlack = y => blackBand(y * w + rx0, y * w + rx1, 16);
+  const maxTrimY = Math.floor((h - topBar - bottomBar - winBottom) / 4);
   const top = border(maxTrimY, i => rowIsBlack(topBar + i));
-  const bottom = border(maxTrimY, i => rowIsBlack(h - bottomBar - 1 - i));
-  const minY = topBar + top, maxY = h - bottomBar - 1 - bottom;
+  const bottom = border(maxTrimY, i => rowIsBlack(h - bottomBar - winBottom - 1 - i));
+  const minY = topBar + top, maxY = h - bottomBar - winBottom - 1 - bottom;
   const inset = Math.floor((maxY - minY) / 8);
   const colIsBlack = x => blackBand((minY + inset) * w + x, (maxY - inset) * w + x, 16 * w);
-  const maxTrimX = Math.floor(w / 4);
-  const left = border(maxTrimX, colIsBlack);
-  const right = border(maxTrimX, i => colIsBlack(w - 1 - i));
+  const maxTrimX = Math.floor((w - winLeft - winRight) / 4);
+  const left = winLeft + border(maxTrimX, i => colIsBlack(winLeft + i));
+  const right = winRight + border(maxTrimX, i => colIsBlack(w - 1 - winRight - i));
 
   return {
     bounds: { x: left, y: minY, w: w - left - right, h: maxY - minY + 1 },
-    frame: { x: 0, y: topBar, w, h: h - topBar - bottomBar },
+    frame: { x: winLeft, y: topBar, w: w - winLeft - winRight, h: h - topBar - bottomBar - winBottom },
     darkTop,
     darkBottom,
   };
@@ -219,6 +292,8 @@ export function detectGameBounds(rgba, w, h) {
 // Several samples per edge keep rank marks, glows and isolated highlights
 // from moving a whole row. The opponent's four slots don't move on lock.
 function cardEdges(light, vp) {
+  const hasEdge = (inside, outside) =>
+    inside - outside > 120 || (inside >= 120 && inside - outside >= Math.max(54, inside * 0.32));
   let hits = 0;
   for (const [l, t, r, , bl, b, br] of THEIR_HAND_QUADS) {
     let top = 0, bottom = 0, left = 0, right = 0;
@@ -226,10 +301,10 @@ function cardEdges(light, vp) {
       const x = l + (r - l) * u, bx = bl + (br - bl) * u;
       const y = t - 40 + (b - t) * u;
       const lx = l + (bl - l) * u, rx = r + (br - r) * u;
-      if (light(vp, x, t - 34) - light(vp, x, t - 46) > 120) top++;
-      if (light(vp, bx, b - 46) - light(vp, bx, b - 34) > 120) bottom++;
-      if (light(vp, lx + 6, y) - light(vp, lx - 6, y) > 120) left++;
-      if (light(vp, rx - 6, y) - light(vp, rx + 6, y) > 120) right++;
+      if (hasEdge(light(vp, x, t - 34), light(vp, x, t - 46))) top++;
+      if (hasEdge(light(vp, bx, b - 46), light(vp, bx, b - 34))) bottom++;
+      if (hasEdge(light(vp, lx + 6, y), light(vp, lx - 6, y))) left++;
+      if (hasEdge(light(vp, rx - 6, y), light(vp, rx + 6, y))) right++;
     }
     for (const n of [top, bottom, left, right]) if (n >= 2) hits++;
   }
@@ -255,7 +330,8 @@ function portraitEdges(light, layout) {
       for (const t of [-44, -22, 0, 22, 44]) {
         const sample = d => light(vp, x + dx * d + dy * t, y + dy * d + dx * t);
         const peak = Math.max(sample(66), sample(68), sample(70), sample(72));
-        if (peak > 420 && peak - sample(84) > 90) n++;
+        const bg = sample(84);
+        if ((peak > 420 && peak - bg > 90) || (peak >= 180 && peak - bg >= Math.max(45, peak * 0.30))) n++;
       }
       if (n >= 3) hits++;
     }
@@ -340,6 +416,112 @@ export function detectViewport(rgba, w, h) {
     return rgba[i] + rgba[i + 1] + rgba[i + 2];
   };
 
+  const locateFloatingWindow = () => {
+    if (w < 960 || h < 600) return null;
+    const minW = Math.max(480, w * 0.38);
+    const maxW = w * 0.90;
+    const oppCentersU = [785 / 2048, 945 / 2048, 1105 / 2048, 1266 / 2048];
+    const oppGapsU = [865 / 2048, 1025 / 2048, 1185 / 2048];
+    const ourCentersU = [758 / 2048, 935 / 2048, 1113 / 2048, 1290 / 2048];
+    const cardV = 312 / 1152;
+    const aboveV = 225 / 1152;
+    const ourV = 935 / 1152;
+    const pxLight = (px, py) => {
+      const ix = px | 0, iy = py | 0;
+      if (ix < 0 || iy < 0 || ix >= w || iy >= h) return 0;
+      const off = (iy * w + ix) * 4;
+      return rgba[off] + rgba[off + 1] + rgba[off + 2];
+    };
+    const scaleBest = [];
+    for (let s = 0; s < 9; s++) {
+      const cwScale = minW * Math.pow(maxW / minW, s / 8);
+      const chScale = cwScale * 9 / 16;
+      if (chScale > h * 0.92) continue;
+      const stepX = Math.max(8, Math.round(cwScale * 0.014));
+      const stepY = Math.max(6, Math.round(chScale * 0.015));
+      const perScale = [];
+      for (let fy = 0; fy <= h - chScale; fy += stepY) {
+        const yCard = fy + cardV * chScale;
+        const yAbove = fy + aboveV * chScale;
+        const yOur = fy + ourV * chScale;
+        for (let fx = 0; fx <= w - cwScale; fx += stepX) {
+          const g0 = pxLight(fx + oppGapsU[0] * cwScale, yCard);
+          const g1 = pxLight(fx + oppGapsU[1] * cwScale, yCard);
+          const g2 = pxLight(fx + oppGapsU[2] * cwScale, yCard);
+          const abv = pxLight(fx + 0.5 * cwScale, yAbove);
+          let brightCards = 0, contrast = 0;
+          for (let ci = 0; ci < 4; ci++) {
+            const cLum = pxLight(fx + oppCentersU[ci] * cwScale, yCard);
+            const refGap = ci === 0 ? g0 : (ci === 1 ? Math.max(g0, g1) : (ci === 2 ? Math.max(g1, g2) : g2));
+            const diff = cLum - Math.max(refGap, abv);
+            if (cLum >= 220 && diff >= 65) { brightCards++; contrast += diff; }
+          }
+          if (brightCards < 3) continue;
+          const sideBg = pxLight(fx + (595 / 2048) * cwScale, yOur);
+          let ourBright = 0;
+          for (let ci = 0; ci < 4; ci++) {
+            const oLum = pxLight(fx + ourCentersU[ci] * cwScale, yOur);
+            if (oLum >= 220 && oLum - sideBg >= 50) ourBright++;
+          }
+          if (ourBright < 2) continue;
+          perScale.push({ cand: { x: fx, y: fy, w: cwScale, h: chScale }, score: contrast + ourBright * 150 });
+        }
+      }
+      perScale.sort((a, b) => b.score - a.score);
+      const picked = [];
+      for (const item of perScale) {
+        if (picked.every((k) => Math.abs(k.cand.x - item.cand.x) > cwScale * 0.04 || Math.abs(k.cand.y - item.cand.y) > chScale * 0.04)) {
+          picked.push(item);
+          if (picked.length >= 3) break;
+        }
+      }
+      scaleBest.push(...picked);
+    }
+    if (!scaleBest.length) return null;
+    const candidates = [];
+    for (const item of scaleBest) {
+      const b = item.cand;
+      let bestH = 0, bestBox = b;
+      for (const oy of [-12, 0, 12]) {
+        for (const ox of [-16, 0, 16]) {
+          const c = { x: b.x + ox * b.w / 2048, y: b.y + oy * b.h / 1152, w: b.w, h: b.h };
+          const hits = cardEdges(light, c);
+          if (hits > bestH) { bestH = hits; bestBox = c; }
+        }
+      }
+      if (bestH >= 6) candidates.push({ cand: bestBox, hits: bestH });
+    }
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => b.hits - a.hits);
+    let bestTable = null, bestCardHits = 0;
+    for (const topItem of candidates.slice(0, 4)) {
+      const base = topItem.cand;
+      for (const sc of [0.95, 0.975, 1.0, 1.025, 1.05]) {
+        const nw = base.w * sc, nh = base.h * sc;
+        const nx = base.x + (base.w - nw) / 2, ny = base.y + (base.h - nh) / 2;
+        if (nx < -20 || ny < -20 || nx + nw > w + 20 || ny + nh > h + 20) continue;
+        const refined = refineTableViewport(light, { x: nx, y: ny, w: nw, h: nh });
+        const chits = cardEdges(light, refined);
+        if (chits > bestCardHits) {
+          bestCardHits = chits;
+          bestTable = refined;
+        }
+      }
+    }
+    if (!bestTable || bestCardHits < 12) return null;
+    let bestHud = bestTable, bestPortraitHits = 0;
+    for (const hudOffsetY of [0, bestTable.w * 0.03125, bestTable.w * 0.09375]) {
+      const hud = hudOffsetY > 0 ? { ...bestTable, hudOffsetX: 0, hudOffsetY } : bestTable;
+      const candLayout = hud === bestTable ? bestTable : { ...bestTable, hud };
+      const ph = portraitEdges(light, candLayout);
+      if (ph > bestPortraitHits) {
+        bestPortraitHits = ph;
+        bestHud = candLayout;
+      }
+    }
+    return bestPortraitHits >= 4 ? bestHud : null;
+  };
+
   if (!wide && ch <= fullH + 2) {
     let baseTable = bounds;
     if (darkTop > 0 || darkBottom > 0) {
@@ -357,7 +539,12 @@ export function detectViewport(rgba, w, h) {
       }
     }
     const refined = refineTableViewport(light, baseTable);
-    return trimmed ? chooseHud(light, refined, [edgeHud(frame, bounds)]) : refined;
+    const chosen = trimmed ? chooseHud(light, refined, [edgeHud(frame, bounds)]) : refined;
+    if (cardEdges(light, refined) < 7 && portraitEdges(light, chosen) < 3) {
+      const floating = locateFloatingWindow();
+      if (floating) return floating;
+    }
+    return chosen;
   }
   const dx = (cw - fullW) / 2, dy = (ch - fullH) / 2;
   const byHeight = { x: minX + dx, y: minY, w: fullW, h: ch };
@@ -426,7 +613,12 @@ export function detectViewport(rgba, w, h) {
   const hudLayouts = [fit, anchored, bounds];
   if (!wide) hudLayouts.push(edgeHud(bounds, byHeight));
   if (trimmed) hudLayouts.push(edgeHud(frame, fit));
-  return chooseHud(light, table, hudLayouts);
+  const chosen = chooseHud(light, table, hudLayouts);
+  if (cardEdges(light, table) < 7 && portraitEdges(light, chosen) < 3) {
+    const floating = locateFloatingWindow();
+    if (floating) return floating;
+  }
+  return chosen;
 }
 
 export function gamePoint(vp, x2048, y1192) {
@@ -487,7 +679,7 @@ export function extractQuadBilinear(rgba, w, h, vp, quad, dx = 0, dy = 0, out = 
 }
 
 export function detectOurHandLockedCount(rgba, w, h, vp) {
-  const paperRatio = (x0, x1) => {
+  const paperRatio = (x0, x1, lumThresh = 0.52, satThresh = 0.42) => {
     let hits = 0, total = 0;
     for (let y = 880; y <= 1070; y += 8) {
       for (let x = x0; x <= x1; x += 4) {
@@ -498,25 +690,60 @@ export function detectOurHandLockedCount(rgba, w, h, vp) {
         const r = rgba[off] / 255, g = rgba[off + 1] / 255, b = rgba[off + 2] / 255;
         const lum = (r + g + b) / 3;
         const sat = Math.max(r, g, b) - Math.min(r, g, b);
-        if (lum > 0.52 && sat < 0.38) hits++;
+        if (lum > lumThresh && sat < satThresh) hits++;
         total++;
       }
     }
     return total > 0 ? hits / total : 0;
   };
 
-  const leftWing = paperRatio(635, 668);
-  const rightWing = paperRatio(1380, 1412);
-  if (Math.min(leftWing, rightWing) < 0.35) return 0;
+  const evalLocks = (lumThresh, satThresh) => {
+    const leftWing = paperRatio(635, 668, lumThresh, satThresh);
+    const rightWing = paperRatio(1380, 1412, lumThresh, satThresh);
+    const gaps = [
+      { k: 1, score: paperRatio(1162, 1226, lumThresh, satThresh) },
+      { k: 2, score: paperRatio(989, 1053, lumThresh, satThresh) },
+      { k: 3, score: paperRatio(816, 880, lumThresh, satThresh) },
+    ];
+    if (rightWing >= 0.45 && leftWing <= 0.22 &&
+        gaps.every((g) => g.score >= 0.45) &&
+        paperRatio(745, 790, lumThresh, satThresh) >= 0.45) {
+      return 4;
+    }
+    if (Math.min(leftWing, rightWing) < 0.35) return 0;
 
-  const gaps = [
-    { k: 1, score: paperRatio(1162, 1226) },
-    { k: 2, score: paperRatio(989, 1053) },
-    { k: 3, score: paperRatio(816, 880) },
-  ].sort((a, b) => a.score - b.score);
+    gaps.sort((a, b) => a.score - b.score);
+    if (gaps[0].score <= 0.35 && gaps[1].score >= 0.45 && gaps[2].score >= 0.45) {
+      return gaps[0].k;
+    }
+    return 0;
+  };
 
-  if (gaps[0].score <= 0.35 && gaps[1].score >= 0.45 && gaps[2].score >= 0.45) {
-    return gaps[0].k;
+  const primary = evalLocks(0.52, 0.42);
+  if (primary > 0) return primary;
+
+  const sampleBandLums = (xStart, xEnd, xStep) => {
+    const lums = [];
+    for (let y = 880; y <= 1070; y += 16) {
+      for (let x = xStart; x <= xEnd; x += xStep) {
+        const [px, py] = gamePoint(vp, x, y);
+        const ix = Math.max(0, Math.min(w - 1, Math.round(px)));
+        const iy = Math.max(0, Math.min(h - 1, Math.round(py)));
+        const off = (iy * w + ix) * 4;
+        lums.push((rgba[off] + rgba[off + 1] + rgba[off + 2]) / (3 * 255));
+      }
+    }
+    lums.sort((a, b) => a - b);
+    return lums;
+  };
+
+  const handLums = sampleBandLums(700, 1350, 16);
+  const bgLums = [...sampleBandLums(575, 605, 8), ...sampleBandLums(1440, 1470, 8)].sort((a, b) => a - b);
+  if (!handLums.length || !bgLums.length) return 0;
+  const refLum = handLums[Math.floor(handLums.length * 0.75)];
+  const bgLum = bgLums[bgLums.length >> 1];
+  if (refLum >= 0.18 && refLum < 0.58 && refLum - bgLum >= 0.08) {
+    return evalLocks(Math.max(0.18, bgLum + (refLum - bgLum) * 0.55), 0.45);
   }
   return 0;
 }
@@ -660,15 +887,20 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
   const yTop = Math.floor(H * 0.20);
   const yBot = Math.floor(H * 0.70);
   let mx = 0;
+  const bgSamples = [];
   for (let y = yTop; y < yBot; y++) {
     const rowOff = y * W;
+    const sampleRow = ((y - yTop) & 1) === 0;
     for (let x = 0; x < W; x++) {
       const v = luma[rowOff + x];
       if (v > mx) mx = v;
+      if (sampleRow && (x & 1) === 0) bgSamples.push(v);
     }
   }
-  if (mx < minAbsThresh) return { digitSegments: [], hasFen: false, allCandidates: [] };
-  const thresh = Math.max(minAbsThresh, mx * relThresh);
+  bgSamples.sort((a, b) => a - b);
+  const bg = bgSamples.length ? bgSamples[Math.floor(bgSamples.length * 0.25)] : 0;
+  if (mx < minAbsThresh || mx - bg < 0.14) return { digitSegments: [], hasFen: false, allCandidates: [] };
+  const thresh = Math.max(minAbsThresh, bg + (mx - bg) * relThresh);
 
   const colHas = new Uint8Array(W);
   for (let x = 0; x < W; x++) {
@@ -694,8 +926,8 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
   if (inSeg && W - s0 >= 1) segs.push([s0, W]);
 
   const candidates = [];
-  const xMinCut = Math.floor(W * 0.18);
-  const xMaxCut = Math.floor(W * 0.82);
+  const xMinCut = Math.max(2, Math.floor(W * 0.04));
+  const xMaxCut = Math.min(W - 2, Math.ceil(W * 0.96));
   const minBH = Math.max(6, Math.floor(H * 0.22));
   const minThinBH = Math.max(8, Math.floor(H * 0.28));
 
@@ -752,6 +984,39 @@ export function portraitViewport(portrait, lower) {
     w: 2048 * sx,
     h: 1152 * sy,
   };
+}
+
+export function rightHudViewport(table, portrait) {
+  const base = sideViewport(table, "right", true);
+  if (!portrait) return base;
+  const sx = portrait.rx / 70;
+  const sy = portrait.ry / 70;
+  return {
+    x: base.x + base.w - 2048 * sx,
+    y: base.y + base.h - 1152 * sy,
+    w: 2048 * sx,
+    h: 1152 * sy,
+  };
+}
+
+export function detectSingleTradeZone(rgba, w, h, rightVp) {
+  const [x0, y0] = gamePoint(rightVp, 1630, 800);
+  const [x1, y1] = gamePoint(rightVp, 1805, 960);
+  const ix0 = Math.max(0, Math.round(x0)), ix1 = Math.min(w - 1, Math.round(x1));
+  const iy0 = Math.max(0, Math.round(y0)), iy1 = Math.min(h - 1, Math.round(y1));
+  if (ix1 - ix0 < 12 || iy1 - iy0 < 12) return true;
+  const vals = [];
+  for (let y = iy0; y <= iy1; y += 2) {
+    for (let x = ix0; x <= ix1; x += 2) {
+      const off = (y * w + x) * 4;
+      vals.push((0.299 * rgba[off] + 0.587 * rgba[off + 1] + 0.114 * rgba[off + 2]) / 255);
+    }
+  }
+  if (vals.length < 16) return true;
+  vals.sort((a, b) => a - b);
+  const p25 = vals[Math.floor(vals.length * 0.25)];
+  const p98 = vals[Math.floor(vals.length * 0.98)];
+  return p98 >= 0.30 && (p98 - p25) >= 0.18;
 }
 
 export function locateScorePortrait(rgba, w, h, table, lower) {
@@ -821,13 +1086,13 @@ export function locateScorePortrait(rgba, w, h, table, lower) {
     }
   };
   const xMin = Math.max(40 * unit, Math.min(x0, xTable) - unit * 82);
-  const xMax = Math.min(w * 0.45, Math.max(x0, xTable) + unit * 82);
-  const yMin = Math.max(40 * unit, y0 - unit * 130);
-  const yMax = Math.min(h - 40 * unit, y0 + unit * 130);
+  const xMax = Math.min(w * 0.52, Math.max(x0, xTable) + unit * 145);
+  const yMin = Math.max(40 * unit, y0 - unit * 185);
+  const yMax = Math.min(h - 40 * unit, y0 + unit * 185);
   const step = Math.max(2, Math.round(unit * 5));
   for (let x = xMin; x <= xMax; x += step) {
     for (let y = yMin; y <= yMax; y += step) {
-      for (let s = 46; s <= 82; s += 5) search(x, y, s * unit * aspect, s * unit);
+      for (let s = 46; s <= 126; s += 5) search(x, y, s * unit * aspect, s * unit);
     }
   }
   if (!best) return null;

@@ -2007,29 +2007,31 @@ async function pollOnce() {
         meta
       );
     }
-    if (reading.ours.includes("?") && stateMachine.lastCommitted && detailedFrames.length > 0) {
-      const avgOurProbs = Array.from({ length: 4 }, () => null);
-      for (let i = 0; i < 4; i++) {
+    if ((reading.ours.includes("?") || reading.theirs.includes("?")) && stateMachine.lastCommitted && detailedFrames.length > 0) {
+      const avgSlotProbs = (pick) => Array.from({ length: 4 }, (_, i) => {
         const sum = new Float32Array(15);
         let cnt = 0;
         for (const f of detailedFrames) {
-          const p = f.ourProbs?.[i] ?? f.ourPredictions?.[i]?.probs;
+          const p = pick(f, i);
           if (p && p.length >= 15) {
             for (let c = 0; c < 15; c++) sum[c] += p[c];
             cnt++;
           }
         }
-        if (cnt > 0) {
-          for (let c = 0; c < 15; c++) sum[c] /= cnt;
-          avgOurProbs[i] = sum;
-        }
-      }
+        if (cnt <= 0) return null;
+        for (let c = 0; c < 15; c++) sum[c] /= cnt;
+        return sum;
+      });
+      const avgOurProbs = avgSlotProbs((f, i) => f.ourProbs?.[i] ?? f.ourPredictions?.[i]?.probs);
+      const avgTheirProbs = avgSlotProbs((f, i) => f.theirProbs?.[i] ?? f.theirPredictions?.[i]?.probs);
       reading = recoverSameMatchHandRanks(
         reading,
         avgOurProbs,
         lastPatches,
         stateMachine.lastCommitted,
-        meta
+        meta,
+        avgTheirProbs,
+        det.theirPatches
       );
     }
     const currentRawSig = rawSigOf(reading, meta, fusedLocks);
