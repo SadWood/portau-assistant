@@ -64,6 +64,7 @@ function holdDealerFrame() {
 }
 
 function refreshDealerAdvice() {
+  cachedTurnAdvice = null;
   const reading = acceptedRead, meta = acceptedMeta;
   if (strategyMode !== "houseBook" || !certifiedDealerFrame || automaticInvalid ||
       isPaused || editingScoreSide !== null || activePickerTarget !== null ||
@@ -105,6 +106,9 @@ function invalidateSamples() {
 // Withdrawing an obsolete tip is not a new match or an accepted reading.
 // Preserve both the last committed position and the samples collected so far.
 function withdrawAdvice() {
+  if (latchedAdvice?.topOption && !latchedAdvice.bookAdvice) {
+    cachedTurnAdvice = { ...latchedAdvice, heldUntil: undefined };
+  }
   holdDealerFrame();
   cancelSearch();
   nextRecheck = performance.now() + 600;
@@ -264,6 +268,7 @@ let manualOverrideActive = false;
 let manualGuardRawSig = null;
 let lastRawCameraSig = null;
 let latchedAdvice = null;
+let cachedTurnAdvice = null;
 let lastHandledSettlementSig = null;
 let lastSettlementBanner = null;
 let lastSpokenSig = null;
@@ -916,6 +921,7 @@ function countOther20Cards(reading, excludeZone, excludeIdx) {
 function commitInteractiveEdit(editSummary, nextLocked = null, editedSlot = null) {
   const observedTurn = certifiedDealerFrame ? acceptedMeta?.turn : "unknown";
   holdDealerFrame();
+  cachedTurnAdvice = null;
   const reading = ensureEditableReading();
   lastReading = reading;
   manualOverrideActive = true;
@@ -1618,6 +1624,109 @@ function syncManualPickers(reading, meta, locked, preserveManual) {
   }
 }
 
+function sameLockedSet(a, b) {
+  if (!a || !b || a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
+
+function computeTurnAdviceSignature({ reading, warning = null }) {
+  const dealerFallback = strategyMode === "houseBook";
+  const validDealerFrame = !dealerFallback || (
+    certifiedDealerFrame &&
+    reading === acceptedRead &&
+    acceptedMeta?.turn === "ours" &&
+    Boolean(routeFrame(reading, acceptedMeta)) &&
+    !warning
+  );
+  const book = dealerFallback && validDealerFrame ? dealerRoutes?.current() ?? null : null;
+  const dealerLoading = dealerFallback && validDealerFrame && !book ? Boolean(dealerRoutes?.loading()) : false;
+  return {
+    strategyMode,
+    dealerFallback,
+    validDealerFrame,
+    book,
+    dealerLoading,
+  };
+}
+
+function adviceMatchesTurnSignature(advice, sig, reading, ours, theirs, locked, warning = null) {
+  if (!advice || advice.bookAdvice || !sig.validDealerFrame || sig.book || sig.dealerLoading) return false;
+  return advice.strategyMode === sig.strategyMode &&
+    Boolean(advice.dealerFallback) === Boolean(sig.dealerFallback) &&
+    advice.ourScore === ours &&
+    advice.theirScore === theirs &&
+    sameLockedSet(advice.lockedSlots, locked) &&
+    (advice.warning ?? null) === (warning ?? null) &&
+    sameReading(advice, reading);
+}
+
+function applyReusedTurnAdvice(reusable, turnInput) {
+  const { reading, ours, theirs, warning = null, stepIndex = null, matchID = null, statusPrefix = null } = turnInput;
+  const locked = new Set(turnInput.locked);
+  const lockedArr = [...locked].sort((a, b) => a - b);
+  const top = reusable.topOption;
+  const topPct = Math.round(top.meanWinShare * 100);
+  const yieldToPlayer = Boolean(reusable.yieldToPlayer);
+  const dealerFallback = Boolean(reusable.dealerFallback);
+
+  if (stepIndex !== null && !yieldToPlayer && !dealerFallback) {
+    recorder.attachAdvice(
+      {
+        searchAction: top.label,
+        searchActionData: top.action,
+        searchImmediate: top.immediatePoints,
+        searchWinPct: topPct,
+      },
+      stepIndex,
+      matchID
+    );
+  }
+
+  latchedAdvice = {
+    ...reusable,
+    board: reading.board.slice(),
+    ours: reading.ours.slice(),
+    theirs: reading.theirs.slice(),
+    ourScore: ours,
+    theirScore: theirs,
+    lockedSlots: new Set(locked),
+    warning,
+    heldUntil: undefined,
+  };
+
+  setStatus((lang) => {
+    const head = [tr("status.score", { ours, theirs }, lang), statusPrefix ? resolve(statusPrefix, lang) : null]
+      .filter(Boolean)
+      .join(" · ");
+    if (dealerFallback) return `${head} · ${tr("strategy.generalFallback", {}, lang)} · ${tr("status.best", { action: actionText(top.action, lang) }, lang)}`;
+    if (yieldToPlayer) return `${head} · ${tr("hero.yieldBadge", {}, lang)}`;
+    const reason = reusable.reasonKey ? ` [${reasonText(reusable.reasonKey, lang)}]` : "";
+    const tie = reusable.isCloseTie ? tr("status.tieNote", {}, lang) : "";
+    return `${head} · ${tr("status.best", { action: actionText(top.action, lang) }, lang)}${reason}${tie}`;
+  });
+
+  renderVisualBoard({
+    reading,
+    ourScore: ours,
+    theirScore: theirs,
+    turn: "ours",
+    lockedSlots: locked,
+    topOption: top,
+    alternatives: reusable.alternatives,
+    isLockedWin: reusable.isLockedWin,
+    reasonKey: reusable.reasonKey,
+    isCloseTie: reusable.isCloseTie,
+    warning,
+    yieldToPlayer,
+    dealerFallback,
+  });
+
+  const voicePrompt = voiceText(top.action, reading.ours, locked, getLang());
+  const voiceSig = `${reading.board.join(",")}|${reading.ours.join(",")}|${ours}:${theirs}|${lockedArr.join(",")}|${voicePrompt}`;
+  if (!isPaused) maybeSpeakPrompt(voicePrompt, voiceSig);
+}
+
 async function evaluateAndRender({
   reading,
   ours,
@@ -1647,7 +1756,7 @@ async function evaluateAndRender({
       const topOption = { action };
       const bookOutcome = scores ? (scores[0] > scores[1] ? "win" : scores[0] === scores[1] ? "tie" : "loss")
         : book.outcome ?? null;
-      latchedAdvice = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked, topOption };
+      latchedAdvice = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked, topOption, bookAdvice: true };
       setStatus(lang => `${tr("hero.book.badge", {}, lang)} · ${actionText(action, lang)}`);
       renderVisualBoard({ reading, ourScore: ours, theirScore: theirs, turn: "ours", lockedSlots: locked,
         topOption, bookAdvice: true, bookOutcome });
@@ -1665,7 +1774,7 @@ async function evaluateAndRender({
     }
   }
   const yieldToPlayer = strategyMode === "yield";
-  const request = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked };
+  const request = { ...reading, ourScore: ours, theirScore: theirs, lockedSlots: locked, strategyMode, dealerFallback, warning, stepIndex, matchID };
   pendingAdvice = request;
   latchedAdvice = null;
   const lockedArr = [...locked].sort((a, b) => a - b);
@@ -1714,7 +1823,7 @@ async function evaluateAndRender({
   const voicePrompt = voiceText(top.action, reading.ours, locked, getLang());
   const alternatives = yieldToPlayer ? [] : visibleAlternativeOptions(options);
 
-  if (stepIndex !== null && !yieldToPlayer && !dealerFallback) {
+  if (request.stepIndex !== null && !yieldToPlayer && !dealerFallback) {
     recorder.attachAdvice(
       {
         searchAction: top.label,
@@ -1722,8 +1831,8 @@ async function evaluateAndRender({
         searchImmediate: top.immediatePoints,
         searchWinPct: topPct,
       },
-      stepIndex,
-      matchID
+      request.stepIndex,
+      request.matchID
     );
   }
 
@@ -1740,6 +1849,7 @@ async function evaluateAndRender({
     reasonKey,
     isCloseTie,
     warning,
+    strategyMode,
     yieldToPlayer,
     dealerFallback,
   };
@@ -1807,12 +1917,16 @@ async function pollOnce() {
     const guarded = manualOverrideActive && current.inGame &&
       rawSigOf(det.reading, current, det.visualLockedSlots) === manualGuardRawSig;
     const advice = pendingAdvice ?? latchedAdvice;
-    if (strategyMode === "houseBook" && certifiedDealerFrame && !guarded &&
-        (!current.inGame || !sameReading(det.reading, acceptedRead) || current.turn !== acceptedMeta?.turn ||
-         current.ourScore !== acceptedMeta.ourScore || current.theirScore !== acceptedMeta.theirScore ||
-         addsLocks(det.visualLockedSlots, current))) {
-      withdrawAdvice();
-    } else if (advice && !guarded && shouldRetireAdvice(advice, det.reading, current, det.visualLockedSlots)) {
+    const dealerContradicted = !advice && strategyMode === "houseBook" && certifiedDealerFrame &&
+      acceptedRead && acceptedMeta && (
+        Boolean(current.settlement) ||
+        addsLocks(det.visualLockedSlots, current) ||
+        (current.turn !== "unknown" && current.turn !== acceptedMeta.turn) ||
+        (current.ourScore !== null && current.ourScore !== acceptedMeta.ourScore) ||
+        (current.theirScore !== null && current.theirScore !== acceptedMeta.theirScore) ||
+        ["board", "ours", "theirs"].some((z) => det.reading[z].some((c, i) => c !== "?" && c !== acceptedRead[z][i]))
+      );
+    if (!guarded && (dealerContradicted || (advice && shouldRetireAdvice(advice, det.reading, current, det.visualLockedSlots)))) {
       withdrawAdvice();
     }
     if (!samples.length && current.inGame) {
@@ -1929,6 +2043,7 @@ async function pollOnce() {
         consecutiveOutOfGame = 2;
         automaticInvalid = true;
         latchedAdvice = null;
+        cachedTurnAdvice = null;
         manualOverrideActive = false;
         manualGuardRawSig = null;
         lastSpokenSig = null;
@@ -2048,10 +2163,14 @@ async function pollOnce() {
     if (dec === "wait") {
       automaticInvalid = true;
       recheck = slotsToRecheck([...frames, reading], acceptedRead);
-      if (strategyMode !== "houseBook" && !metaConflict && !addsLocks(fusedLocks, meta) && frames.every((r, i) => canHoldHoverLatch(r, metas[i]))) {
+      if (!cardConflict && !metaConflict && !addsLocks(fusedLocks, meta) && frames.every((r, i) => canHoldHoverLatch(r, metas[i]))) {
         setStatus(msg("status.latched"));
         return;
       }
+      if (latchedAdvice?.topOption && !latchedAdvice.bookAdvice) {
+        cachedTurnAdvice = { ...latchedAdvice, heldUntil: undefined };
+      }
+      if (strategyMode === "houseBook") holdDealerFrame();
       cancelSearch();
       latchedAdvice = null;
 
@@ -2142,7 +2261,6 @@ async function pollOnce() {
       return;
     }
 
-    cancelSearch();
     automaticInvalid = false;
     nextRecheck = null;
     lastConfirmed = source.lastResult;
@@ -2152,7 +2270,9 @@ async function pollOnce() {
     if (recorder.startsTrajectory(reading, outcome.isNewMatch)) {
       if (typeof hideModeHint === "function") hideModeHint();
       dealerRoutes?.reset();
+      cancelSearch();
       latchedAdvice = null;
+      cachedTurnAdvice = null;
       lastSpokenSig = null;
       // The old report is already snapshotted. Don't stall a new deal on storage.
       void flushInterruptedMatch();
@@ -2160,6 +2280,7 @@ async function pollOnce() {
       resetCache = true;
     } else if (recorder.settlement && (reading.board.includes(".") || !recorder.steps.at(-1)?.board.includes("."))) {
       // Ignore residual frames from a game already settled.
+      cancelSearch();
       return;
     }
 
@@ -2179,7 +2300,9 @@ async function pollOnce() {
     else holdDealerFrame();
 
     if (!reading.board.includes(".")) {
+      cancelSearch();
       latchedAdvice = null;
+      cachedTurnAdvice = null;
       lastSpokenSig = null;
       if (recorder.settlement) recorder.settlement = recorder.mergeSettlement(recorder.settlement);
       if ($("chk-autorecord")?.checked && recorder.settlement) {
@@ -2208,7 +2331,9 @@ async function pollOnce() {
     }
 
     if (meta.turn === "theirs") {
+      cancelSearch();
       latchedAdvice = null;
+      cachedTurnAdvice = null;
       lastSpokenSig = null;
       setStatus(msg("status.theirTurn", { ours: meta.ourScore ?? "?", theirs: meta.theirScore ?? "?" }));
       renderVisualBoard({
@@ -2224,6 +2349,7 @@ async function pollOnce() {
     }
 
     if (meta.turn === "unknown") {
+      cancelSearch();
       latchedAdvice = null;
       lastSpokenSig = null;
       setStatus(msg("status.turnUnknown"));
@@ -2240,16 +2366,31 @@ async function pollOnce() {
     }
 
     if (meta.ourScore !== null && meta.theirScore !== null) {
-      evaluateAndRender({
+      const turnWarning = outcome.warningSpec ?? outcome.warning ?? null;
+      const turnInput = {
         reading,
         ours: meta.ourScore,
         theirs: meta.theirScore,
         locked: outcome.lockedSlots,
-        warning: outcome.warningSpec ?? outcome.warning,
+        warning: turnWarning,
         stepIndex: stepIdx,
         matchID: activeMatchID,
-      });
+      };
+      const sig = computeTurnAdviceSignature(turnInput);
+      if (adviceMatchesTurnSignature(pendingAdvice, sig, reading, meta.ourScore, meta.theirScore, outcome.lockedSlots, turnWarning)) {
+        pendingAdvice.stepIndex = stepIdx;
+        pendingAdvice.matchID = activeMatchID;
+        return;
+      }
+      cancelSearch();
+      const reusable = latchedAdvice?.topOption && !latchedAdvice.bookAdvice ? latchedAdvice : cachedTurnAdvice;
+      if (adviceMatchesTurnSignature(reusable, sig, reading, meta.ourScore, meta.theirScore, outcome.lockedSlots, turnWarning)) {
+        applyReusedTurnAdvice(reusable, turnInput);
+        return;
+      }
+      evaluateAndRender(turnInput);
     } else {
+      cancelSearch();
       latchedAdvice = null;
       setStatus(msg("status.scoresUnknown"));
       renderVisualBoard({
@@ -2286,6 +2427,7 @@ function stopCapture() {
   consecutiveOutOfGame = 0;
   lastRawCameraSig = null;
   latchedAdvice = null;
+  cachedTurnAdvice = null;
   manualOverrideActive = false;
   manualGuardRawSig = null;
   lastHandledSettlementSig = null;
@@ -2321,6 +2463,7 @@ async function startCapture() {
     acceptedRead = null;
     acceptedMeta = null;
     latchedAdvice = null;
+    cachedTurnAdvice = null;
     lastHandledSettlementSig = null;
     lastSettlementBanner = null;
 
@@ -2564,6 +2707,7 @@ async function init() {
     dealerRoutes?.setEnabled(next === "houseBook");
     cancelSearch();
     latchedAdvice = null;
+    cachedTurnAdvice = null;
     lastSpokenSig = null;
     window.speechSynthesis?.cancel();
     // Re-evaluate only a settled, valid frame; never force a turn on a stale one.

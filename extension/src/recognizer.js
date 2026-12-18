@@ -73,8 +73,10 @@ export function hasJackCorners(patch) {
   return corner(false) && corner(true);
 }
 
-const ambiguousJackQueen = p => p[10] + p[11] >= 0.70 && p[10] >= 0.18 && p[11] >= 0.18 &&
-  p.every((v,i) => i === 10 || i === 11 || v < Math.min(p[10],p[11]));
+const isJackQueenCandidate = (p) =>
+  Boolean(p) && p.length >= 15 && p[EMPTY_CLASS_INDEX] < 0.35 &&
+  p[10] + p[11] >= 0.70 && p[10] >= 0.15 &&
+  p.every((v, i) => i === 10 || i === 11 || v < Math.min(0.15, p[10]));
 
 function evalHand(probs) {
   if (probs[EMPTY_CLASS_INDEX] >= 0.50) {
@@ -567,6 +569,29 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   const activePatches = [...theirPatches, ...chosenOurPatches, ...boardPatches];
   const activeHandQuads = [...theirQuads, ...chosenOurQuads];
 
+  if (!settled) {
+    for (let i = 0; i < 8; i++) {
+      if (allProbs[i] === cache?.probs?.[i]) continue;
+      const p = allProbs[i];
+      if (handPreds[i].label === "Q" && p[11] < 0.88 && p[10] >= 0.08 && p[10] + p[11] >= 0.75) {
+        const q = activeHandQuads[i];
+        const testPatches = [
+          activePatches[i],
+          extractQuadBilinear(rgba, w, h, vp, q, -4, 0),
+          extractQuadBilinear(rgba, w, h, vp, q, 4, 0),
+        ];
+        if (testPatches.some((tp) => hasJackCorners(makeDimCompensatedPatch(tp) ?? tp))) {
+          const neutral = Float32Array.from(p);
+          const tot = neutral[10] + neutral[11];
+          neutral[10] = tot * 0.5;
+          neutral[11] = tot * 0.5;
+          allProbs[i] = neutral;
+          handPreds[i] = evalHand(neutral);
+        }
+      }
+    }
+  }
+
   const collectUnknownIndices = (r) => {
     const uHand = [];
     for (let i = 0; i < 4; i++) if (r.theirs[i] === "?") uHand.push(i);
@@ -582,11 +607,18 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
   if (!settled && unknownTotal > 0 && unknownTotal <= 14) {
     // Stage 0: On-demand dim-card white-point exposure compensation
     const dimSlotSet = new Set();
+    const dimHandPatch = new Map();
+    const dimHandProbs = new Map();
     const dimSlots = [];
     const dimPatches = [];
     for (const i of unknownHandIndices) {
       const dp = makeDimCompensatedPatch(activePatches[i]);
-      if (dp) { dimSlotSet.add(i); dimSlots.push(i); dimPatches.push(dp); }
+      if (dp) {
+        dimSlotSet.add(i);
+        dimHandPatch.set(i, dp);
+        dimSlots.push(i);
+        dimPatches.push(dp);
+      }
     }
     for (const i of unknownBoardIndices) {
       const dp = makeDimCompensatedPatch(activePatches[8 + i]);
@@ -599,6 +631,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
         const slot = dimSlots[d];
         const newProbs = dimProbs[d];
         if (slot < 8) {
+          dimHandProbs.set(slot, newProbs);
           const decodedHand = decodeHandSlot(newProbs);
           if (decodedHand) {
             handPreds[slot] = {
@@ -638,14 +671,19 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
         const rescuePatches = [];
         const hCounts = [];
         const bCounts = [];
+        const handJCMap = new Map();
         for (const i of hIndices) {
           const shifts = shiftsForHand(i);
           const isDim = dimSlotSet.has(i);
           hCounts.push(shifts.length);
+          let jcCount = 0;
           for (const [dx, dy] of shifts) {
             const p = extractQuadBilinear(rgba, w, h, vp, activeHandQuads[i], dx, dy);
-            rescuePatches.push(isDim ? (makeDimCompensatedPatch(p) ?? p) : p);
+            const eff = isDim ? (makeDimCompensatedPatch(p) ?? p) : p;
+            if (hasJackCorners(eff)) jcCount++;
+            rescuePatches.push(eff);
           }
+          handJCMap.set(i, jcCount);
         }
         for (const i of bIndices) {
           const shifts = shiftsForBoard(i);
@@ -658,7 +696,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
         }
         const handMap = new Map();
         const boardMap = new Map();
-        if (!rescuePatches.length) return { handMap, boardMap };
+        if (!rescuePatches.length) return { handMap, boardMap, handJCMap };
         const rescueProbs = runModel(cardModel, packBatch(rescuePatches), rescuePatches.length, 3);
         let cursor = 0;
         for (let hi = 0; hi < hIndices.length; hi++) {
@@ -671,7 +709,7 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
           for (let s = 0; s < bCounts[bi]; s++) list.push(rescueProbs[cursor++]);
           boardMap.set(bIndices[bi], list);
         }
-        return { handMap, boardMap };
+        return { handMap, boardMap, handJCMap };
       };
 
       const meanProbs = (probsList) => {
@@ -760,15 +798,30 @@ export function recognizeCards(rgba, w, h, cardModel, cache = null, recheck = []
             }
           }
           const clsSet = new Set([...fullPass.map((x) => x.cls), ...support.map((x) => x.cls)]);
+          const basePatch = dimHandPatch.get(h) ?? activePatches[h];
+          const baseProbs = dimHandProbs.get(h) ?? allProbs[h];
+          const jcHits = (hasJackCorners(basePatch) ? 1 : 0) +
+            (stage1.handJCMap.get(h) ?? 0) + (stage2.handJCMap.get(h) ?? 0);
           if (clsSet.size === 1 && (fullPass.length >= 2 || (fullPass.length >= 1 && support.length >= 3))) {
             const best = fullPass.reduce((a, b) => (a.score >= b.score ? a : b));
             handPreds[h] = best.pred;
             allProbs[h] = best.probs;
-          } else if (ambiguousJackQueen(allProbs[h]) && hasJackCorners(activePatches[h])) {
-            const jack = fullPass.filter(x => x.cls === 10 && x.score >= 0.80).sort((a,b) => b.score - a.score);
-            if (jack.length >= 2 && fullPass.every(x => x.cls === 10)) {
-              handPreds[h] = jack[0].pred;
-              allProbs[h] = jack[0].probs;
+          } else if (
+            jcHits >= 1 &&
+            isJackQueenCandidate(baseProbs) &&
+            [...clsSet].every((c) => c === 10 || c === 11)
+          ) {
+            const jackFull = fullPass.filter((x) => x.cls === 10).sort((a, b) => b.score - a.score);
+            const jackSup = support.filter((x) => x.cls === 10).sort((a, b) => b.score - a.score);
+            if (jackFull.length >= 1) {
+              handPreds[h] = jackFull[0].pred;
+              allProbs[h] = jackFull[0].probs;
+            } else if (jackSup.length >= 2) {
+              const merged = Float32Array.from(jackSup[0].probs);
+              merged[10] += merged[11];
+              merged[11] = 0;
+              handPreds[h] = evalHand(merged);
+              allProbs[h] = merged;
             }
           }
         }

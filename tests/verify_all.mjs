@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { PATCH_FLOATS, cardPatchChanged, detectViewport } from "../extension/src/geometry.js";
+import { PATCH_FLOATS, PATCH_H, PATCH_W, SHARED_HAND_QUADS, cardPatchChanged, detectViewport } from "../extension/src/geometry.js";
 import { loadFloat16Model } from "../extension/src/cnn.js";
 import { recognizeCards, recognizeMeta, constrainedDecode21, decodeBoardSlot, fuseDetailedReadings, hasJackCorners } from "../extension/src/recognizer.js";
 import {
@@ -883,6 +883,115 @@ function testJackCorners() {
   assert.equal(hasJackCorners(patch(queen,queen)),false);
   assert.equal(hasJackCorners(patch(jack,[])),false);
   assert.equal(hasJackCorners(patch([],[])),false);
+
+  // Synthetic Stage 0/1/2 + low-confidence Q corroboration tests on recognizeCards.
+  {
+    const W = 2048, H = 1152;
+    const paintHandSlot7 = (shape, paperVal) => {
+      const rgba = new Uint8Array(W * H * 4);
+      for (let i = 0; i < rgba.length; i += 4) {
+        rgba[i] = 60; rgba[i + 1] = 40; rgba[i + 2] = 40; rgba[i + 3] = 255;
+      }
+      const [l, t, r, tr, bl, bot, br, rb] = SHARED_HAND_QUADS[7];
+      const cornerGrid = Array.from({ length: PATCH_H }, () => Array(PATCH_W).fill(paperVal));
+      for (let y = 24; y < 56; y++) {
+        for (let x = 20; x < 44; x++) cornerGrid[y][x] = Math.round(paperVal * 0.45);
+      }
+      for (const [shapeDef, rotate] of [[shape, false], [shape, true]]) {
+        for (const [sx, sy] of shapeDef) {
+          const px = sx + 1;
+          const x = rotate ? PATCH_W - 1 - px : px;
+          const y = rotate ? PATCH_H - 1 - sy : sy;
+          if (x >= 0 && x < PATCH_W && y >= 0 && y < PATCH_H) cornerGrid[y][x] = Math.round(paperVal * 0.40);
+        }
+      }
+      cornerGrid[7][2] = Math.round(paperVal * 0.40);
+      for (let row = -8; row < PATCH_H + 8; row++) {
+        const v = (row + 0.5) / PATCH_H;
+        const xL = l + (bl - l) * v, xR = r + (br - r) * v;
+        const yL = t + (bot - t) * v, yR = tr + (rb - tr) * v;
+        const rIdx = Math.max(0, Math.min(PATCH_H - 1, row));
+        for (let col = -8; col < PATCH_W + 8; col++) {
+          const u = (col + 0.5) / PATCH_W;
+          const cx = Math.round(xL + (xR - xL) * u);
+          const cy = Math.round(yL + (yR - yL) * u - 40);
+          const cIdx = Math.max(0, Math.min(PATCH_W - 1, col));
+          const val = (row >= 0 && row < PATCH_H && col >= 0 && col < PATCH_W) ? cornerGrid[rIdx][cIdx] : paperVal;
+          for (let dy = -2; dy <= 2; dy++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              const px = cx + dx, py = cy + dy;
+              if (px >= 0 && px < W && py >= 0 && py < H) {
+                const off = (py * W + px) * 4;
+                rgba[off] = rgba[off + 1] = rgba[off + 2] = val;
+              }
+            }
+          }
+        }
+      }
+      return rgba;
+    };
+
+    const makeProbs = (map) => {
+      const p = new Float32Array(15).fill(0.005);
+      for (const [k, v] of Object.entries(map)) p[Number(k)] = v;
+      return p;
+    };
+
+    const runScenario = (rgba, runner) => {
+      const mockModel = { _gpuRunner: { ready: true, run: runner } };
+      return recognizeCards(rgba, W, H, mockModel, {});
+    };
+
+    const baseFrameProbs = (slot7Probs) => Array.from({ length: 21 }, (_, idx) => {
+      if (idx < 4) return makeProbs({ [idx]: 0.94 });
+      if (idx < 7) return makeProbs({ [idx]: 0.94 });
+      if (idx === 7) return slot7Probs;
+      if (idx === 8) return makeProbs({ 0: 0.95 });
+      return makeProbs({ 14: 0.95 });
+    });
+
+    const jackFrame = paintHandSlot7(jack, 128);
+    const queenFrame = paintHandSlot7(queen, 128);
+
+    // Case A: J=0.36/Q=0.47 on base, J=0.63/Q=0.20 after dim compensation, and J=0.79/Q=0.10 on shifted patch
+    const resA = runScenario(jackFrame, (batch, n) => {
+      if (n === 21) return baseFrameProbs(makeProbs({ 10: 0.36, 11: 0.47 }));
+      return Array.from({ length: n }, (_, b) => {
+        const sl = batch.subarray(b * PATCH_FLOATS, (b + 1) * PATCH_FLOATS);
+        if (hasJackCorners(sl)) return makeProbs({ 10: 0.79, 11: 0.10 });
+        return sl[0] > 0.60 ? makeProbs({ 10: 0.63, 11: 0.20 }) : makeProbs({ 10: 0.36, 11: 0.47 });
+      });
+    });
+    assert.equal(resA.reading.ours[3], "J", "Case A: shifted Jack corners + dim compensation rescue J=0.36/Q=0.47");
+
+    // Case B: former dead-zone J=0.64/Q=0.17 with support-only shifts (no single shift >= 0.72)
+    const resB = runScenario(jackFrame, (batch, n) => {
+      if (n === 21) return baseFrameProbs(makeProbs({ 10: 0.64, 11: 0.17 }));
+      return Array.from({ length: n }, (_, b) => {
+        const sl = batch.subarray(b * PATCH_FLOATS, (b + 1) * PATCH_FLOATS);
+        return hasJackCorners(sl) ? makeProbs({ 10: 0.68, 11: 0.19 }) : makeProbs({ 10: 0.64, 11: 0.17 });
+      });
+    });
+    assert.equal(resB.reading.ours[3], "J", "Case B: dead-zone J=0.64/Q=0.17 resolved via corner + support consensus");
+    assert.ok(resB.ourProbs[3][10] >= 0.72, "Case B: resolved J probability must pass decodeHandSlot");
+
+    // Case C: low-confidence Q=0.78 / J=0.12 on true Jack corners gets reconsidered and rescued to J
+    const resC = runScenario(jackFrame, (batch, n) => {
+      if (n === 21) return baseFrameProbs(makeProbs({ 11: 0.78, 10: 0.12 }));
+      return Array.from({ length: n }, (_, b) => {
+        const sl = batch.subarray(b * PATCH_FLOATS, (b + 1) * PATCH_FLOATS);
+        return hasJackCorners(sl) ? makeProbs({ 10: 0.80, 11: 0.10 }) : makeProbs({ 10: 0.55, 11: 0.30 });
+      });
+    });
+    assert.equal(resC.reading.ours[3], "J", "Case C: low-confidence Q with J runner-up and Jack corners rescues to J");
+
+    // Case D: true Queen corners with identical ambiguous CNN scores must NEVER become J
+    const resD = runScenario(queenFrame, (batch, n) => {
+      if (n === 21) return baseFrameProbs(makeProbs({ 10: 0.64, 11: 0.17 }));
+      return Array.from({ length: n }, () => makeProbs({ 10: 0.64, 11: 0.17 }));
+    });
+    assert.equal(resD.reading.ours[3], "?", "Case D: Queen corners must never be promoted to J");
+  }
   console.log("[PASS] J requires both corner glyphs; Q and incomplete glyphs rejected");
 }
 
