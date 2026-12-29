@@ -24,6 +24,7 @@ import {
   cardPatchChanged,
   cyanGlowEnergy,
   cropScoreGray,
+  enlargeSmallScore,
   resizeDigitBox,
   resizeTextBox,
   cropTextPatch64x24,
@@ -1182,6 +1183,11 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
     const { bestIdx: lastBestIdx, maxDigit: lastMaxDigit } = topPred(lastP);
 
     if (strict) {
+      // A broken suffix can resemble another 1. A real two-digit number
+      // has a smaller gap between its digits than before the suffix.
+      if (endIdx === 3 && lastCand.a - allCandidates[1].b < (allCandidates[1].a - allCandidates[0].b) / 2) {
+        return { score: null, hasFen: false };
+      }
       const strictFen =
         (lastBestIdx === 10 && lastP[10] >= 0.62) ||
         (allCandidates.length >= 2 && lastCand.wFrac >= 0.115 && lastCand.x1Frac >= 0.46 && lastMaxDigit < 0.65 && lastP[10] >= 0.45);
@@ -1276,7 +1282,8 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   if (failed && endIdx === 1 && hasFen && allCandidates[0].wFrac >= 0.125 && allCandidates[0].a != null) {
     const cand = allCandidates[0];
     const bw = cand.b - cand.a;
-    if (bw >= 5 && pixels.luma && pixels.width) {
+    // A tighter score crop increases wFrac. A single 0 must not split into 11.
+    if (bw >= Math.max(5, 0.34 * pixels.height) && pixels.luma && pixels.width) {
       const loCol = cand.a + Math.max(2, Math.floor(bw * 0.30));
       const hiCol = Math.min(cand.b - 2, cand.a + Math.ceil(bw * 0.70));
       let splitX = -1, minColSum = Infinity;
@@ -1357,14 +1364,35 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
   if (consensus) return consensus;
 
   if (usePortrait) {
-    const portraitScore = readScoreAtPortrait(rgba, w, h, vp, ry, digitModel, cachedPortrait);
-    if (portraitScore) return portraitScore;
+    const fallback = readScoreFallback(rgba, w, h, vp, ry, digitModel, cachedPortrait);
+    if (fallback) return fallback;
   }
   return {
     score: retry.score,
     confidence: retry.confidence,
     hasFen: primary.hasFen || retry.hasFen,
   };
+}
+
+// Also used by the desktop reader when its primary text recognition misses.
+export function readScoreFallback(rgba, w, h, vp, ry, digitModel, cachedPortrait = null) {
+  const hud = sideViewport(vp, "left", ry > 616);
+  const height = Math.round(56 * hud.h / 1152);
+  if (height >= 14 && height <= 32) {
+    // Tiny glyphs can touch the bottom of the segmentation band. Keep
+    // the glow out of the crop and check the suffix at both alignments.
+    const votes = new Map();
+    for (const offset of [0, 3]) {
+      const crop = cropScoreGray(rgba, w, h, hud, 122, ry + offset, 112, 56, true);
+      const enlarged = enlargeSmallScore(crop);
+      for (const threshold of [0.60, 0.56, 0.52, 0.48, 0.44, 0.40, 0.36]) {
+        addScoreVote(votes, decodeScoreCrop(enlarged, digitModel, threshold, 0.28, true));
+      }
+    }
+    const score = pickConsensusScore(votes);
+    if (score) return score;
+  }
+  return readScoreAtPortrait(rgba, w, h, vp, ry, digitModel, cachedPortrait);
 }
 
 function tryReadAtLocatedPortrait(rgba, w, h, portrait, digitModel) {

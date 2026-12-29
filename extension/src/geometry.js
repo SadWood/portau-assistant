@@ -402,6 +402,54 @@ function refineTableViewport(light, table) {
   return (bestHits >= 12 && bestHits >= baseHits + 4) ? shiftBox(bestOx, bestOy) : table;
 }
 
+// Window shadows and desktop backgrounds can hide the client bounds. A
+// flat stretch of title bar gives the horizontal span even when it blends
+// into the game. Verify the table and both portraits independently.
+function locateTitledWindow(rgba, w, h, light) {
+  const minW = Math.max(480, Math.ceil(w / 4));
+  const stride = Math.floor(minW / 2);
+  const seen = new Set();
+  let best = null, bestHits = 0;
+  for (let row = 4; row + minW * 9 / 16 <= h; row += 4) {
+    for (let x = stride; x < w; x += stride) {
+      const i = (row * w + x) * 4;
+      const flat = (u, v = row) => {
+        const j = (v * w + u) * 4;
+        return Math.abs(rgba[i] - rgba[j]) <= 5 && Math.abs(rgba[i + 1] - rgba[j + 1]) <= 5 &&
+          Math.abs(rgba[i + 2] - rgba[j + 2]) <= 5;
+      };
+      // Only inspect rows near a vertical color change, including dark chrome.
+      if (!flat(x, row - 4) || (flat(x, row + 4) && (row < 8 || flat(x, row - 8)))) continue;
+      if (!flat(x - 8) || x + 8 >= w || !flat(x + 8)) continue;
+      let left = x, right = x + 1;
+      while (left > 0 && flat(left - 1)) left--;
+      while (right < w && flat(right)) right++;
+      x = right - 1;
+      const width = right - left, height = width * 9 / 16;
+      const key = left * (w + 1) + right;
+      if (width < minW || row + height > h || seen.has(key)) continue;
+      seen.add(key);
+      const step = Math.max(1, Math.round(width / 512));
+      for (let y = row; y + height <= h; y += step) {
+        const candidate = { x: left, y, w: width, h: height, hudOffsetY: 0 };
+        const cards = cardEdges(light, candidate);
+        if (cards < 12 || cards + 8 <= bestHits) continue;
+        const limit = Math.min(y - row, h - y - height);
+        for (let dy = 0; dy <= limit; dy += step) {
+          candidate.hudOffsetY = dy;
+          const portraits = portraitEdges(light, candidate);
+          if (portraits >= 6 && cards + portraits > bestHits) {
+            best = { ...candidate };
+            bestHits = cards + portraits;
+            if (bestHits === 24) return best;
+          }
+        }
+      }
+    }
+  }
+  return best;
+}
+
 export function detectViewport(rgba, w, h) {
   const { bounds, frame, darkTop, darkBottom } = frameBounds(rgba, w, h);
   const trimmed = bounds.w < frame.w || bounds.h < frame.h;
@@ -522,6 +570,17 @@ export function detectViewport(rgba, w, h) {
     return bestPortraitHits >= 4 ? bestHud : null;
   };
 
+  const checkWindow = (layout) => {
+    const cards = cardEdges(light, layout);
+    const portraits = portraitEdges(light, layout);
+    if (cards < 8 || (ch > fullH * 1.15 && portraits < 5)) {
+      const titled = locateTitledWindow(rgba, w, h, light);
+      if (titled) return titled;
+    }
+    if (cards < 7 && portraits < 3) return locateFloatingWindow() ?? layout;
+    return layout;
+  };
+
   if (!wide && ch <= fullH + 2) {
     let baseTable = bounds;
     if (darkTop > 0 || darkBottom > 0) {
@@ -540,11 +599,7 @@ export function detectViewport(rgba, w, h) {
     }
     const refined = refineTableViewport(light, baseTable);
     const chosen = trimmed ? chooseHud(light, refined, [edgeHud(frame, bounds)]) : refined;
-    if (cardEdges(light, refined) < 7 && portraitEdges(light, chosen) < 3) {
-      const floating = locateFloatingWindow();
-      if (floating) return floating;
-    }
-    return chosen;
+    return checkWindow(chosen);
   }
   const dx = (cw - fullW) / 2, dy = (ch - fullH) / 2;
   const byHeight = { x: minX + dx, y: minY, w: fullW, h: ch };
@@ -613,12 +668,7 @@ export function detectViewport(rgba, w, h) {
   const hudLayouts = [fit, anchored, bounds];
   if (!wide) hudLayouts.push(edgeHud(bounds, byHeight));
   if (trimmed) hudLayouts.push(edgeHud(frame, fit));
-  const chosen = chooseHud(light, table, hudLayouts);
-  if (cardEdges(light, table) < 7 && portraitEdges(light, chosen) < 3) {
-    const floating = locateFloatingWindow();
-    if (floating) return floating;
-  }
-  return chosen;
+  return checkWindow(chooseHud(light, table, hudLayouts));
 }
 
 export function gamePoint(vp, x2048, y1192) {
@@ -822,7 +872,7 @@ export function cropScoreGray(rgba, w, h, vp, x2048, y1192, w2048, h1192, neutra
   return { luma: normalized, width, height: ch };
 }
 
-function resizeGrayBox(luma, W, xa, xb, ya, yb, targetW, targetH, padX, padY) {
+function sampleGrayBox(luma, W, xa, xb, ya, yb, targetW, targetH, padX, padY) {
   const bw = xb - xa;
   const bh = yb - ya;
   const canvas = new Float32Array(targetH * targetW);
@@ -854,6 +904,20 @@ function resizeGrayBox(luma, W, xa, xb, ya, yb, targetW, targetH, padX, padY) {
     }
   }
 
+  return canvas;
+}
+
+// Enlarge tiny score rows before segmentation. Keep the original brightness
+// range so that a blank or low-contrast patch still fails the contrast check.
+export function enlargeSmallScore(pixels) {
+  const { luma, width: w, height: h } = pixels;
+  const scale = h < 24 ? 3 : 2;
+  const width = w * scale, height = h * scale;
+  return { luma: sampleGrayBox(luma, w, 0, w, 0, h, width, height, 0, 0), width, height };
+}
+
+function resizeGrayBox(luma, W, xa, xb, ya, yb, targetW, targetH, padX, padY) {
+  const canvas = sampleGrayBox(luma, W, xa, xb, ya, yb, targetW, targetH, padX, padY);
   const sorted = Float32Array.from(canvas).sort();
   const lo = sorted[Math.floor(sorted.length * 0.25)];
   const hi = sorted[sorted.length - 1];

@@ -122,6 +122,10 @@ globalThis.OffscreenCanvas = class {
 };
 try {
   for (const [w, h, layout, edge, sw, sh, demo, background] of [
+    [1920, 1009, "height", true, 1920, 1009, 0],
+    [1044, 939, "width", true, 1044, 939, 0],
+    [864, 777, "width", true, 864, 777, 1],
+    [700, 630, "width", true, 700, 630, 1],
     [1600, 1200, "width", true, 1600, 1200, 0],
     [1920, 1200, "width", true, 1920, 1200, 0],
     [1920, 1200, "width", true, 1920, 1200, 0, 15],
@@ -144,6 +148,15 @@ try {
   }
 } finally {
   delete globalThis.OffscreenCanvas;
+}
+
+// A small score hidden by an overlay must stay unknown even when the
+// other score, both portraits and the table are still visible.
+for (const [top, bottom, expected] of [[53, 78, [8, null]], [620, 646, [null, 5]]]) {
+  const { rgba, w, h } = compose(demos[1], 864, 777, "width", true);
+  for (let y = top; y < bottom; y++) rgba.fill(28, (y * w + 44) * 4, (y * w + 110) * 4);
+  const meta = recognizeMeta(rgba, w, h, demos[1].reading, digits, detectViewport(rgba, w, h), ui);
+  assert.deepEqual([meta.ourScore, meta.theirScore], expected, "covered score in small window");
 }
 
 // A noisy scanline on the outer edge must not shift the whole table.
@@ -501,24 +514,31 @@ try {
   rgba43.fill(130, (H - 1) * W * 4, H * W * 4);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) rgba43[(y * W + x) * 4 + 3] = 255;
   checkGame({ rgba: rgba43, w: W, h: H, reset: true }, demos[0], "4:3 bordered window 1602x1232");
+}
 
-  const deskW = 1920, deskH = 1080, winW = 1280, winH = 720, barH = 28;
+// A tall floating window keeps its scores at the window edges while the
+// cards stay centered. The title and surrounding desktop are outside the HUD.
+for (const [deskW, deskH, wx, wy, winW, winH, barH, shade] of [
+  [1920, 1080, 380, 210, 1280, 720, 28, 230],
+  [1906, 1025, 20, 46, 1044, 939, 30, 230],
+  [1062, 987, 9, 9, 1044, 939, 30, 230],
+  [1920, 1080, 380, 210, 700, 630, 28, 32],
+]) {
   const desktop = Buffer.alloc(deskW * deskH * 4);
   for (let i = 0; i < desktop.length; i += 4) {
     desktop[i] = 22; desktop[i + 1] = 34; desktop[i + 2] = 48; desktop[i + 3] = 255;
   }
-  const win = scale(demos[0], winW, winH);
-  const wx = 380, wy = 210;
+  const win = compose(demos[0], winW, winH, "width", true);
   for (let y = 0; y < barH; y++) {
     for (let x = 0; x < winW; x++) {
       const off = ((wy + y) * deskW + wx + x) * 4;
-      desktop[off] = desktop[off + 1] = desktop[off + 2] = 230;
+      desktop[off] = desktop[off + 1] = desktop[off + 2] = shade;
     }
   }
   for (let y = 0; y < winH; y++) {
     win.rgba.copy(desktop, ((wy + barH + y) * deskW + wx) * 4, y * winW * 4, (y + 1) * winW * 4);
   }
-  checkGame({ rgba: desktop, w: deskW, h: deskH, reset: true }, demos[0], "floating window on desktop 1920x1080");
+  checkGame({ rgba: desktop, w: deskW, h: deskH, reset: true }, demos[0], `${winW}x${winH} window on ${deskW}x${deskH}`);
 }
 
 // Night Shift warm color cast (R*1.12, G*0.92, B*0.58)
