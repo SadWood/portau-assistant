@@ -402,6 +402,31 @@ function refineTableViewport(light, table) {
   return (bestHits >= 12 && bestHits >= baseHits + 4) ? shiftBox(bestOx, bestOy) : table;
 }
 
+// Several adjacent positions can hit every edge. Center the table in that
+// band, then center the HUD separately so small score rows aren't clipped.
+function centerTitledWindow(light, match, top, bottom) {
+  const radius = Math.ceil(12 * match.w / 2048); // span of the card edge probes
+  let lo = match.y, hi = match.y;
+  while (lo > top && lo > match.y - radius && cardEdges(light, { ...match, y: lo - 1 }) === 16) lo--;
+  while (hi + 1 <= bottom && hi < match.y + radius && cardEdges(light, { ...match, y: hi + 1 }) === 16) hi++;
+  const y = (lo + hi) / 2;
+  const centered = { ...match, y };
+  if (cardEdges(light, centered) !== 16) return match;
+
+  const limit = Math.min(y - top, bottom - y, match.hudOffsetY + radius);
+  let first = null, last;
+  for (let dy = Math.max(0, match.hudOffsetY - radius); dy <= limit; dy++) {
+    centered.hudOffsetY = dy;
+    if (portraitEdges(light, centered) !== 8) continue;
+    if (dy === 0) return centered;
+    first ??= dy;
+    last = dy;
+  }
+  if (first === null) return match;
+  centered.hudOffsetY = (first + last) / 2;
+  return portraitEdges(light, centered) === 8 ? centered : match;
+}
+
 // Window shadows and desktop backgrounds can hide the client bounds. A
 // flat stretch of title bar gives the horizontal span even when it blends
 // into the game. Verify the table and both portraits independently.
@@ -441,7 +466,7 @@ function locateTitledWindow(rgba, w, h, light) {
           if (portraits >= 6 && cards + portraits > bestHits) {
             best = { ...candidate };
             bestHits = cards + portraits;
-            if (bestHits === 24) return best;
+            if (bestHits === 24) return centerTitledWindow(light, best, row, h - height);
           }
         }
       }
@@ -997,7 +1022,7 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
 
   for (const [a, b] of segs) {
     if (b < xMinCut || a > xMaxCut) continue;
-    let firstY = -1, lastY = -1;
+    let firstY = -1, lastY = -1, maxRowGap = 0;
     for (let y = yTop; y < yBot; y++) {
       let rowHit = false;
       const rowOff = y * W;
@@ -1006,6 +1031,7 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
       }
       if (rowHit) {
         if (firstY < 0) firstY = y;
+        if (lastY >= 0) maxRowGap = Math.max(maxRowGap, y - lastY - 1);
         lastY = y;
       }
     }
@@ -1021,6 +1047,7 @@ export function extractScoreDigitSegments({ luma, width: W, height: H }, relThre
       wFrac: (b - a) / W,
       x1Frac: b / W,
       clipped: firstY <= yTop || a <= 0 || b >= W,
+      maxRowGap,
       a,
       b,
       ya,

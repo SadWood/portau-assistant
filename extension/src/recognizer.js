@@ -1175,6 +1175,12 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   let endIdx = allCandidates.length;
   const wordSuffixK = matchWordScoreSuffix(allCandidates, probs, topPred);
   if (wordSuffixK !== null) {
+    // At small scales a high threshold can erase the units digit. A space
+    // wider than a whole glyph before POINT(S) needs a second look.
+    const [first, next] = allCandidates;
+    if (wordSuffixK === 1 && next.a - first.b > 1.25 * (first.yb - first.ya)) {
+      return { score: null, hasFen: true };
+    }
     hasFen = true;
     endIdx = wordSuffixK;
   } else {
@@ -1260,6 +1266,9 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   const acceptDigit = (pred) => {
     if (pred.bestIdx >= 10) return false;
     if (!strict && !hasFen) return pred.bestVal >= 0.80 && pred.bestVal - pred.runnerUp >= 0.35;
+    // The word matcher has already verified both digits and the gap to the
+    // suffix. Strict reads are also corroborated across separate crops.
+    if (strict && wordSuffixK === 2) return pred.bestVal >= 0.60 && pred.bestVal - pred.runnerUp >= 0.30;
     if (!portraitCrop) return pred.bestVal >= 0.72 && pred.bestVal - pred.runnerUp >= 0.30;
     return pred.bestVal >= 0.55 && pred.bestVal - pred.runnerUp >= 0.25;
   };
@@ -1269,6 +1278,14 @@ function decodeScoreCrop(pixels, digitModel, relThresh, minAbsThresh, strict = f
   let failed = false;
   for (let i = 0; i < endIdx; i++) {
     const pred = topPred(probs[i]);
+    // A missing middle or a thin remnant beside the suffix can still score
+    // highly as a different digit, even when anchored at the portrait.
+    const digit = allCandidates[i];
+    const digitHeight = digit.yb - digit.ya;
+    const sliver = endIdx === 1 && pred.bestIdx === 1 && (digit.b - digit.a) * 4 <= digitHeight;
+    if (strict && (sliver || digit.maxRowGap * 4 >= digitHeight)) {
+      return { score: null, hasFen };
+    }
     if (acceptDigit(pred)) {
       digits += String(pred.bestIdx);
       confidence = Math.min(confidence, pred.bestVal);
@@ -1374,23 +1391,42 @@ export function decodeScoreRegion(rgba, w, h, vp, ry, digitModel, usePortrait = 
   };
 }
 
-// Also used by the desktop reader when its primary text recognition misses.
+// Multiple thresholds or scales around the same center get one vote.
+// Discard an alignment entirely when it produces conflicting scores.
+function readScoreAtAlignment(variants, read) {
+  let best = null;
+  for (const variant of variants) {
+    const result = read(variant);
+    if (result.score === null) continue;
+    if (best && result.score !== best.score) return null;
+    if (!best || result.confidence > best.confidence) best = result;
+  }
+  return best;
+}
+
+// Also used by the desktop reader for tiny scores and text recognition misses.
 export function readScoreFallback(rgba, w, h, vp, ry, digitModel, cachedPortrait = null) {
   const hud = sideViewport(vp, "left", ry > 616);
   const height = Math.round(56 * hud.h / 1152);
   if (height >= 14 && height <= 32) {
-    // Tiny glyphs can touch the bottom of the segmentation band. Keep
-    // the glow out of the crop and check the suffix at both alignments.
-    const votes = new Map();
-    for (const offset of [0, 3]) {
-      const crop = cropScoreGray(rgba, w, h, hud, 122, ry + offset, 112, 56, true);
+    // Keep the tens digit of English labels and trim only the right glow.
+    const readAt = (offset, span = 56) => {
+      const crop = cropScoreGray(rgba, w, h, hud, 105, ry + offset, 129, span, true);
       const enlarged = enlargeSmallScore(crop);
-      for (const threshold of [0.60, 0.56, 0.52, 0.48, 0.44, 0.40, 0.36]) {
-        addScoreVote(votes, decodeScoreCrop(enlarged, digitModel, threshold, 0.28, true));
+      return readScoreAtAlignment([0.60, 0.56, 0.52, 0.48, 0.44, 0.40, 0.36],
+        threshold => decodeScoreCrop(enlarged, digitModel, threshold, 0.28, true));
+    };
+    const shift = Math.max(3, 1152 / hud.h);
+    const base = readAt(0), shifted = readAt(shift);
+    // Verify a lone result in a taller crop. In the 3x range include one
+    // extra bottom row so rounding the segmentation band doesn't lose it.
+    const first = base ?? shifted;
+    if (first) {
+      const second = base && shifted ? shifted : readAt(-shift, 56 + (height < 24 ? 3 : 2) * shift);
+      if (second?.score === first.score) {
+        return first.confidence >= second.confidence ? first : second;
       }
     }
-    const score = pickConsensusScore(votes);
-    if (score) return score;
   }
   return readScoreAtPortrait(rgba, w, h, vp, ry, digitModel, cachedPortrait);
 }
@@ -1403,16 +1439,18 @@ function tryReadAtLocatedPortrait(rgba, w, h, portrait, digitModel) {
   ];
   for (const [neutral, relThresh, minAbsThresh] of passes) {
     const detected = new Map();
-    for (const size of [0.86, 1, 1.12]) {
-      for (const shift of [-0.08, 0, 0.08, 0.14]) {
+    // A scaled HUD can put the score above the usual band. Probe far
+    // enough to confirm that row at two different vertical positions.
+    for (const shift of [-0.08, 0, 0.08, 0.14, 0.20]) {
+      const result = readScoreAtAlignment([0.86, 1, 1.12], size => {
         const sy = size * portrait.ry / 70, sx = size * portrait.rx / 70;
         const cx = portrait.x + portrait.rx * 0.07;
         const cy = portrait.y - portrait.ry * (1.47 + shift);
         const view = { x: cx - 182.5 * sx, y: cy - 154 * sy, w: 2048 * sx, h: 1152 * sy };
         const crop = cropScoreGray(rgba, w, h, view, 105, 168, 155, 56, neutral);
-        const result = decodeScoreCrop(crop, digitModel, relThresh, minAbsThresh, true, true);
-        addScoreVote(detected, result);
-      }
+        return decodeScoreCrop(crop, digitModel, relThresh, minAbsThresh, true, true);
+      });
+      if (result) addScoreVote(detected, result);
     }
     const consensus = pickConsensusScore(detected);
     if (consensus) return { ...consensus, portrait };

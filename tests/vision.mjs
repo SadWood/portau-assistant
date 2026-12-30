@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { drawScoreText } from "./score-text.mjs";
 import { loadFloat16Model } from "../extension/src/cnn.js";
 import { createRecognizer, drawSourceRGBA } from "../extension/src/vision.js";
 import { detectViewport, sideViewport, locateScorePortrait, cropScoreGray, extractScoreDigitSegments, ourHandQuads, extractQuadBilinear, PATCH_FLOATS } from "../extension/src/geometry.js";
@@ -105,6 +106,48 @@ function checkGame(input, expected, name) {
   assert.equal(typeof hasSingleTradeZone, "boolean", name + " hasSingleTradeZone");
 }
 
+// A long English suffix puts the tens digit close to the left edge.
+{
+  const src = demos[0];
+  const game = scale(src, 2048, 1152);
+  for (let y = 128; y < 184; y++) {
+    game.rgba.fill(Buffer.from([28, 28, 32, 255]), (y * game.w + 105) * 4, (y * game.w + 260) * 4);
+  }
+  drawScoreText(game.rgba, game.w, 116, 150, "17 POINTS");
+  for (const w of [656, 800, 816, 1016, 1048]) {
+    checkGame({ ...scale(game, w, Math.round(w * 9 / 16)), reset: true },
+      { ...src, meta: { ...src.meta, theirScore: 17 } }, `English two-digit score at width ${w}`);
+  }
+}
+
+// A partially covered digit can still have a perfectly legible suffix.
+for (const [demo, w, h, x0, y0, x1, y1] of [
+  [0, 880, 495, 45, 336, 112, 346],
+  [0, 880, 495, 45, 337, 112, 347],
+  [1, 700, 630, 36, 503, 57, 524],
+  [1, 700, 630, 36, 505, 57, 526],
+]) {
+  const src = demos[demo];
+  const game = compose(src, w, h, "width", true);
+  for (let y = y0; y < y1; y++) game.rgba.fill(28, (y * w + x0) * 4, (y * w + x1) * 4);
+  const { det, meta } = recognize({ ...game, reset: true });
+  assert.deepEqual(det.reading, src.reading);
+  assert.deepEqual([meta.ourScore, meta.theirScore], [null, src.meta.theirScore], `partial score at ${w}x${h}`);
+}
+
+// All thresholds can agree on the same clipped crop. The portrait still
+// anchors the complete digit when a dim score moves two pixels down.
+{
+  const game = scale(demos[0], 840, 473);
+  const { rgba, w } = game;
+  for (let y = 351; y >= 307; y--) {
+    for (let p = y * w * 4; p < (y * w + 114) * 4; p += 4) {
+      for (let c = 0; c < 3; c++) rgba[p + 8 * w + c] = Math.round(rgba[p + c] * 0.45);
+    }
+  }
+  checkGame({ ...game, reset: true }, demos[0], "dim shifted score");
+}
+
 // Use the actual frame sizing and recognizer. FFmpeg supplies the 2D canvas
 // resampling in Node, where neither VideoFrame nor OffscreenCanvas exists.
 globalThis.OffscreenCanvas = class {
@@ -125,7 +168,11 @@ try {
     [1920, 1009, "height", true, 1920, 1009, 0],
     [1044, 939, "width", true, 1044, 939, 0],
     [864, 777, "width", true, 864, 777, 1],
+    [768, 691, "width", true, 768, 691, 1],
+    [704, 634, "width", true, 704, 634, 1],
     [700, 630, "width", true, 700, 630, 1],
+    [680, 612, "width", true, 680, 612, 1],
+    [656, 590, "width", true, 656, 590, 0],
     [1600, 1200, "width", true, 1600, 1200, 0],
     [1920, 1200, "width", true, 1920, 1200, 0],
     [1920, 1200, "width", true, 1920, 1200, 0, 15],
@@ -518,7 +565,9 @@ try {
 
 // A tall floating window keeps its scores at the window edges while the
 // cards stay centered. The title and surrounding desktop are outside the HUD.
-for (const [deskW, deskH, wx, wy, winW, winH, barH, shade] of [
+for (const [deskW, deskH, wx, wy, winW, winH, barH, shade, demo = 0] of [
+  [1920, 1080, 380, 212, 864, 486, 28, 230, 1],
+  [1920, 1080, 380, 211, 928, 580, 28, 230, 1],
   [1920, 1080, 380, 210, 1280, 720, 28, 230],
   [1906, 1025, 20, 46, 1044, 939, 30, 230],
   [1062, 987, 9, 9, 1044, 939, 30, 230],
@@ -528,7 +577,7 @@ for (const [deskW, deskH, wx, wy, winW, winH, barH, shade] of [
   for (let i = 0; i < desktop.length; i += 4) {
     desktop[i] = 22; desktop[i + 1] = 34; desktop[i + 2] = 48; desktop[i + 3] = 255;
   }
-  const win = compose(demos[0], winW, winH, "width", true);
+  const win = compose(demos[demo], winW, winH, "width", true);
   for (let y = 0; y < barH; y++) {
     for (let x = 0; x < winW; x++) {
       const off = ((wy + y) * deskW + wx + x) * 4;
@@ -538,7 +587,7 @@ for (const [deskW, deskH, wx, wy, winW, winH, barH, shade] of [
   for (let y = 0; y < winH; y++) {
     win.rgba.copy(desktop, ((wy + barH + y) * deskW + wx) * 4, y * winW * 4, (y + 1) * winW * 4);
   }
-  checkGame({ rgba: desktop, w: deskW, h: deskH, reset: true }, demos[0], `${winW}x${winH} window on ${deskW}x${deskH}`);
+  checkGame({ rgba: desktop, w: deskW, h: deskH, reset: true }, demos[demo], `${winW}x${winH} window on ${deskW}x${deskH}`);
 }
 
 // Night Shift warm color cast (R*1.12, G*0.92, B*0.58)

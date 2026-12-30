@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { drawScoreText } from "./score-text.mjs";
 
 import { PATCH_FLOATS, PATCH_H, PATCH_W, SHARED_HAND_QUADS, cardPatchChanged, detectSingleTradeZone, detectViewport, ourHandQuads } from "../extension/src/geometry.js";
 import { loadFloat16Model } from "../extension/src/cnn.js";
@@ -116,11 +117,6 @@ function testModelsAndNegatives({ cardModel, digitModel, uiModel }) {
 // A wide game centers the cards but keeps the scores beside the left edge.
 // Draw two-digit scores with a small test font, using the real digit model.
 function testWindowScores({ digitModel }) {
-  const glyphs = {
-    1: ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-    7: ["11111", "00001", "00010", "00100", "00100", "01000", "01000"],
-    8: ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-  };
   for (const [extra, border, top, bottom] of [[104, 0, 0, 0], [104, 12, 20, 40], [0, 52, 0, 0]]) {
     const w = 2048 + extra + 2 * border, h = 1152 + top + bottom;
     const rgba = new Uint8Array(w * h * 4).fill(230);
@@ -129,15 +125,7 @@ function testWindowScores({ digitModel }) {
       rgba.fill(35, (y * w + border) * 4, ((y + 1) * w - border) * 4);
     }
     for (const [y, digits] of [[143, "17"], [797, "18"]]) {
-      [...digits].forEach((digit, i) => glyphs[digit].forEach((row, r) => {
-        for (let c = 0; c < row.length; c++) {
-          if (row[c] === "0") continue;
-          for (let k = 0; k < 3; k++) {
-            const offset = ((top + y + 3 * r + k) * w + border + 145 + 18 * i + 3 * c) * 4;
-            rgba.fill(245, offset, offset + 12);
-          }
-        }
-      }));
+      drawScoreText(rgba, w, border + 145, top + y, digits, 3);
     }
     const vp = detectViewport(rgba, w, h);
     assert.deepEqual([vp.x, vp.y, vp.w, vp.h], [border + extra / 2, top, 2048, 1152]);
@@ -148,41 +136,13 @@ function testWindowScores({ digitModel }) {
 
   // English POINT / POINTS suffix scores, k=4 hand shift geometry, and 3D single-trade zone detection
   {
-    const enGlyphs = {
-      ...glyphs,
-      P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
-      O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-      I: ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
-      N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
-      T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-      S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-    };
     const W = 2048, H = 1152;
     const rgbaEn = new Uint8Array(W * H * 4);
     for (let i = 0; i < rgbaEn.length; i += 4) {
       rgbaEn[i] = 28; rgbaEn[i + 1] = 28; rgbaEn[i + 2] = 32; rgbaEn[i + 3] = 255;
     }
-    const drawWord = (xStart, yStart, text) => {
-      let cx = xStart;
-      for (const ch of text) {
-        if (ch === " ") { cx += 10; continue; }
-        const g = enGlyphs[ch];
-        g.forEach((row, r) => {
-          for (let c = 0; c < row.length; c++) {
-            if (row[c] === "0") continue;
-            for (let dy = 0; dy < 2; dy++) {
-              for (let dx = 0; dx < 2; dx++) {
-                const off = ((yStart + r * 2 + dy) * W + cx + c * 2 + dx) * 4;
-                rgbaEn[off] = rgbaEn[off + 1] = rgbaEn[off + 2] = 245;
-              }
-            }
-          }
-        });
-        cx += 12;
-      }
-    };
-    drawWord(116, 150, "17 POINTS");
-    drawWord(116, 804, "8 POINT");
+    drawScoreText(rgbaEn, W, 116, 150, "17 POINTS");
+    drawScoreText(rgbaEn, W, 116, 804, "8 POINT");
     const vp = { x: 0, y: 0, w: W, h: H };
     assert.equal(decodeScoreRegion(rgbaEn, W, H, vp, 168, digitModel, false).score, 17, "English POINTS score");
     assert.equal(decodeScoreRegion(rgbaEn, W, H, vp, 822, digitModel, false).score, 8, "English POINT score");
