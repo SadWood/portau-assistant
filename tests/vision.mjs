@@ -106,18 +106,52 @@ function checkGame(input, expected, name) {
   assert.equal(typeof hasSingleTradeZone, "boolean", name + " hasSingleTradeZone");
 }
 
-// A long English suffix puts the tens digit close to the left edge.
+// Synthetic English labels over a public frame. Keep the original 17 vs
+// unedited lower score, then exercise both HUD rows at the same scales.
+// Use node tests/vision.mjs --score-sweep to cross every pair with all
+// five small widths and report all misses and wrong scores together.
 {
   const src = demos[0];
-  const game = scale(src, 2048, 1152);
-  for (let y = 128; y < 184; y++) {
-    game.rgba.fill(Buffer.from([28, 28, 32, 255]), (y * game.w + 105) * 4, (y * game.w + 260) * 4);
+  const base = scale(src, 2048, 1152);
+  const background = Buffer.from([28, 28, 32, 255]);
+  const drawRow = (game, y, score) => {
+    for (let r = y - 22; r < y + 34; r++) {
+      game.rgba.fill(background, (r * game.w + 105) * 4, (r * game.w + 260) * 4);
+    }
+    drawScoreText(game.rgba, game.w, 116, y, score + " POINTS");
+  };
+  const small = [656, 800, 816, 1016, 1048];
+  const sweep = process.argv.includes("--score-sweep");
+  const failures = [];
+  for (const [theirScore, ourScore, widths] of [
+    [17, null, small],
+    [10, 21, small],
+    // Cross the 23/24 px enlargement and 32/33 px fallback boundaries.
+    [11, 22, [840, 880, 1184, 1200]],
+    [23, 34, [1024, 1048]],
+    [45, 56, [800, 1048]],
+    [67, 78, [1024, 1048]],
+    [84, 19, [1024, 1048]],
+    [17, 18, [1016, 1048]],
+  ]) {
+    const game = { ...base, rgba: Buffer.from(base.rgba) };
+    drawRow(game, 150, theirScore);
+    if (ourScore !== null) drawRow(game, 804, ourScore);
+    const meta = { ...src.meta, theirScore, ourScore: ourScore ?? src.meta.ourScore };
+    for (const w of sweep ? new Set([...widths, ...small]) : widths) {
+      const h = Math.round(w * 9 / 16);
+      const name = `English scores (theirs/ours) ${theirScore}/${meta.ourScore} at ${w}x${h}`;
+      const input = { ...scale(game, w, h), reset: true };
+      try {
+        checkGame(input, { reading: src.reading, meta }, name);
+      } catch (err) {
+        if (!sweep || !(err instanceof assert.AssertionError)) throw err;
+        failures.push(err);
+      }
+    }
   }
-  drawScoreText(game.rgba, game.w, 116, 150, "17 POINTS");
-  for (const w of [656, 800, 816, 1016, 1048]) {
-    checkGame({ ...scale(game, w, Math.round(w * 9 / 16)), reset: true },
-      { ...src, meta: { ...src.meta, theirScore: 17 } }, `English two-digit score at width ${w}`);
-  }
+  if (failures.length) throw new AggregateError(failures, `${failures.length} English score frames failed`);
+  console.log("[PASS] synthetic English scores on scaled game frames");
 }
 
 // A partially covered digit can still have a perfectly legible suffix.

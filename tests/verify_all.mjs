@@ -137,15 +137,38 @@ function testWindowScores({ digitModel }) {
   // English POINT / POINTS suffix scores, k=4 hand shift geometry, and 3D single-trade zone detection
   {
     const W = 2048, H = 1152;
-    const rgbaEn = new Uint8Array(W * H * 4);
-    for (let i = 0; i < rgbaEn.length; i += 4) {
-      rgbaEn[i] = 28; rgbaEn[i + 1] = 28; rgbaEn[i + 2] = 32; rgbaEn[i + 3] = 255;
-    }
-    drawScoreText(rgbaEn, W, 116, 150, "17 POINTS");
-    drawScoreText(rgbaEn, W, 116, 804, "8 POINT");
+    const background = Buffer.from([28, 28, 32, 255]);
+    const rgbaEn = Buffer.alloc(W * H * 4, background);
     const vp = { x: 0, y: 0, w: W, h: H };
-    assert.equal(decodeScoreRegion(rgbaEn, W, H, vp, 168, digitModel, false).score, 17, "English POINTS score");
+    const readTop = () => decodeScoreRegion(rgbaEn, W, H, vp, 168, digitModel, false).score;
+    const clearText = (x, width) => {
+      for (let y = 150; y < 164; y++) rgbaEn.fill(background, (y * W + x) * 4, (y * W + x + width) * 4);
+    };
+    const drawTop = (score, x = 116) => {
+      clearText(100, 160);
+      drawScoreText(rgbaEn, W, x, 150, score + (score === 1 ? " POINT" : " POINTS"));
+    };
+
+    // Cover the decoder's entire 0..84 range, including e.g. 11, 20 and 84.
+    for (let score = 0; score <= 84; score++) {
+      drawTop(score);
+      assert.equal(readTop(), score, `English score ${score}`);
+    }
+    drawTop(85);
+    assert.equal(readTop(), null, "English score above 84");
+    drawScoreText(rgbaEn, W, 116, 804, "8 POINT");
     assert.equal(decodeScoreRegion(rgbaEn, W, H, vp, 822, digitModel, false).score, 8, "English POINT score");
+
+    // The crop starts at x=105. Leave a clipped tens digit, then a clean
+    // pair one pixel inside the crop, then erase only the units before POINTS.
+    for (const score of [28, 40, 84]) {
+      drawTop(score, 102);
+      assert.equal(readTop(), null, `clipped tens of ${score}`);
+      drawTop(score, 106);
+      assert.equal(readTop(), score, `intact ${score} near left edge`);
+      clearText(106 + 12, 10);
+      assert.equal(readTop(), null, `missing units of ${score}`);
+    }
 
     assert.deepEqual(ourHandQuads(4).map((q) => q[0]), [722, 895, 1068, 1241], "k=4 locked hand geometry");
     assert.equal(detectSingleTradeZone(rgbaEn, W, H, vp), false, "dark table has no single-trade dropzone");
